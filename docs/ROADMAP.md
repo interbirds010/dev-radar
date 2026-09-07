@@ -1,0 +1,11 @@
+# Roadmap
+
+- **Batch 0 — Foundation:** 모노레포, Dashboard, Local Agent, shared type, health 연결
+- **Batch 1 — Local Project Discovery:** 로컬 프로젝트 탐색과 등록
+- **Batch 2 — Local Git Inspector:** branch, commit, dirty, ahead/behind 상태
+- **Batch 3 — Runtime / Port Inspector:** 실행 프로세스와 port 연결
+- **Batch 4 — Dashboard Project Overview:** 프로젝트별 통합 상태 화면
+- **Batch 5 — GitHub Integration:** PR, CI, remote activity
+- **Batch 6 — Project Health:** 상태 신호의 요약과 이상 감지
+- **Batch 7 — Codex Handoff:** 현재 작업 문맥 전달
+- **Batch 8+ — Cloud / Account / Team / SaaS:** 로컬 제품 검증 후 확장 여부 검토

@@ -1,0 +1,17 @@
+{
+  "name": "dev-radar",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.19.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @dev-radar/agent --filter @dev-radar/dashboard dev",
+    "dev:dashboard": "pnpm --filter @dev-radar/dashboard dev",
+    "dev:agent": "pnpm --filter @dev-radar/agent dev",
+    "build": "pnpm -r --if-present build",
+    "test": "pnpm -r --if-present test",
+    "typecheck": "pnpm -r --if-present typecheck"
+  }
+}

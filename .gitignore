@@ -1,0 +1,23 @@
+node_modules/
+.pnpm-store/
+.nuxt/
+.output/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+pnpm-debug.log*
+
+# OS and editors
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
