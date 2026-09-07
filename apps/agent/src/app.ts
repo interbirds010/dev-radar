@@ -1,10 +1,26 @@
 import cors from '@koa/cors'
 import Koa from 'koa'
 import type { AgentHealth } from '@dev-radar/shared'
-import { AGENT_VERSION, isDashboardOriginAllowed } from './config.js'
+import {
+  AGENT_VERSION,
+  DISCOVERY_CACHE_TTL_MS,
+  DISCOVERY_MAX_DEPTH,
+  DISCOVERY_SCAN_ROOT,
+  isDashboardOriginAllowed,
+} from './config.js'
+import { createProjectDiscoveryService, type ProjectDiscoveryService } from './project-service.js'
 
-export function createAgentApp(): Koa {
+export interface AgentAppOptions {
+  projectDiscovery?: ProjectDiscoveryService
+}
+
+export function createAgentApp(options: AgentAppOptions = {}): Koa {
   const app = new Koa()
+  const projectDiscovery = options.projectDiscovery ?? createProjectDiscoveryService({
+    scanRoot: DISCOVERY_SCAN_ROOT,
+    maxDepth: DISCOVERY_MAX_DEPTH,
+    cacheTtlMs: DISCOVERY_CACHE_TTL_MS,
+  })
   app.use(
     cors({
       origin: (context) => {
@@ -15,7 +31,7 @@ export function createAgentApp(): Koa {
     }),
   )
 
-  app.use((context) => {
+  app.use(async (context) => {
     if (context.method === 'GET' && context.path === '/health') {
       const health: AgentHealth = {
         ok: true,
@@ -25,6 +41,12 @@ export function createAgentApp(): Koa {
 
       context.status = 200
       context.body = health
+      return
+    }
+
+    if (context.method === 'GET' && context.path === '/projects') {
+      context.status = 200
+      context.body = await projectDiscovery.getProjects()
       return
     }
 

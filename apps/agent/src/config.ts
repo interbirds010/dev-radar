@@ -1,6 +1,14 @@
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+
 export const AGENT_HOST = '127.0.0.1' as const
 export const AGENT_PORT = 47831
 export const AGENT_VERSION = '0.1.0'
+export const DISCOVERY_MAX_DEPTH = readIntegerSetting('DEVRADAR_SCAN_MAX_DEPTH', 4, 1, 8)
+export const DISCOVERY_CACHE_TTL_MS = 15_000
+export const DISCOVERY_SCAN_ROOT = resolve(
+  process.env.DEVRADAR_SCAN_ROOT?.trim() || join(homedir(), 'Documents'),
+)
 
 const loopbackOriginPattern = /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/
 
@@ -12,4 +20,9 @@ export function isDashboardOriginAllowed(origin: string): boolean {
 
   if (configuredOrigins?.length) return configuredOrigins.includes(origin)
   return loopbackOriginPattern.test(origin)
+}
+
+function readIntegerSetting(name: string, fallback: number, minimum: number, maximum: number): number {
+  const value = Number.parseInt(process.env[name] ?? '', 10)
+  return Number.isInteger(value) && value >= minimum && value <= maximum ? value : fallback
 }

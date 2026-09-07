@@ -1,6 +1,17 @@
 import request from 'supertest'
 import { describe, expect, it } from 'vitest'
+import type { ProjectDiscoveryResponse } from '@dev-radar/shared'
 import { createAgentApp } from './app.js'
+
+const projectsResponse: ProjectDiscoveryResponse = {
+  scanRoot: 'C:\\Users\\dev\\Documents',
+  projects: [
+    { id: 'repo_123', name: 'DevRadar', path: 'C:\\Users\\dev\\Documents\\DevRadar' },
+  ],
+  warnings: [],
+  durationMs: 12.4,
+  cached: false,
+}
 
 describe('DevRadar agent', () => {
   it('returns its health metadata', async () => {
@@ -14,8 +25,17 @@ describe('DevRadar agent', () => {
     })
   })
 
+  it('returns discovered projects', async () => {
+    const response = await request(createAgentApp({
+      projectDiscovery: { getProjects: async () => projectsResponse },
+    }).callback()).get('/projects')
+
+    expect(response.status).toBe(200)
+    expect(response.body).toEqual(projectsResponse)
+  })
+
   it('does not expose unknown routes', async () => {
-    const response = await request(createAgentApp().callback()).get('/projects')
+    const response = await request(createAgentApp().callback()).get('/git-status')
 
     expect(response.status).toBe(404)
   })

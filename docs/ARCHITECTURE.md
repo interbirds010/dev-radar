@@ -1,6 +1,6 @@
 # Architecture
 
-## Batch 0
+## Batch 1
 
 ```text
 Dashboard
@@ -14,7 +14,18 @@ Local Agent
     └─ port
 ```
 
-Dashboard와 Local Agent는 분리한다. Dashboard는 운영체제 정보를 직접 읽지 않고 Local Agent API만 사용한다. Agent는 `127.0.0.1`에만 bind하며, Batch 0에서는 `/health`만 제공한다. filesystem, git, process, port inspector는 후속 Batch에서 추가한다.
+Dashboard와 Local Agent는 분리한다. Dashboard는 운영체제 정보를 직접 읽지 않고 Local Agent API만 사용한다. Agent는 `127.0.0.1`에만 bind하며 `/health`와 `/projects`를 제공한다. 상세 git status, process, port inspector는 후속 Batch에서 추가한다.
+
+## Local project discovery boundary
+
+- 기본 scan root는 현재 사용자 home의 `Documents`이며 `DEVRADAR_SCAN_ROOT`로 변경할 수 있다.
+- 기본 `maxDepth`는 4이고 1–8 범위에서 설정할 수 있다.
+- directory entry 이름과 `.git` marker의 file/directory 여부만 읽는다. 소스 파일 내용은 읽지 않는다.
+- `.git`이 발견되면 그 repository 아래로 더 내려가지 않는다.
+- `node_modules`, build output, cache directory는 건너뛴다.
+- symbolic link와 Windows junction은 따라가지 않아 순환을 방지한다.
+- 개별 directory 오류는 제한된 warning으로 남기고 나머지 탐색을 계속한다.
+- 결과는 15초 동안 process memory에 cache하며 Dashboard health polling과 분리한다.
 
 GitHub 연동은 향후 별도 remote provider 계층으로 추가해 로컬 수집 책임과 분리한다.
 

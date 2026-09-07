@@ -2,7 +2,7 @@
 
 DevRadar is a local-first control center for seeing the state of development projects and their Git, runtime, and GitHub activity in one place.
 
-Batch 0 establishes a Nuxt dashboard, a localhost-only Koa agent, shared types, and the connection between them. Project discovery and inspection are intentionally deferred.
+Batch 1 adds bounded local Git repository discovery to the Nuxt dashboard and localhost-only Koa agent. Detailed Git inspection remains intentionally deferred.
 
 ## Requirements
 
@@ -29,3 +29,13 @@ pnpm typecheck
 ```
 
 The dashboard never reads the filesystem, Git, or processes directly. All local-system access belongs in the agent.
+
+The agent scans the current user's `Documents` directory by default. Override it before starting the agent when needed:
+
+```powershell
+$env:DEVRADAR_SCAN_ROOT = 'D:\\Development'
+$env:DEVRADAR_SCAN_MAX_DEPTH = '4'
+pnpm dev
+```
+
+`DEVRADAR_SCAN_MAX_DEPTH` accepts values from 1 through 8 and defaults to 4.

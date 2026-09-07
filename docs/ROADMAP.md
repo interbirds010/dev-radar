@@ -1,7 +1,7 @@
 # Roadmap
 
 - **Batch 0 — Foundation:** 모노레포, Dashboard, Local Agent, shared type, health 연결
-- **Batch 1 — Local Project Discovery:** 로컬 프로젝트 탐색과 등록
+- **Batch 1 — Local Project Discovery (complete):** bounded repository 탐색, `/projects`, Dashboard 목록
 - **Batch 2 — Local Git Inspector:** branch, commit, dirty, ahead/behind 상태
 - **Batch 3 — Runtime / Port Inspector:** 실행 프로세스와 port 연결
 - **Batch 4 — Dashboard Project Overview:** 프로젝트별 통합 상태 화면

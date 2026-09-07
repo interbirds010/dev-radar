@@ -18,6 +18,7 @@
 ## Product principles
 
 - Detect, don't make users type.
+- Git repositories are discovered automatically from a configured local root.
 - Local-first.
 - Source code stays local.
 - Git, GitHub, Runtime 정보를 프로젝트 단위로 결합한다.
