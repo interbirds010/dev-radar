@@ -1,6 +1,6 @@
 import request from 'supertest'
 import { describe, expect, it } from 'vitest'
-import type { GitStatusSummary, ProjectDiscoveryResponse } from '@dev-radar/shared'
+import type { GitStatusSummary, ProjectDiscoveryResponse, RuntimeSummary } from '@dev-radar/shared'
 import { createAgentApp } from './app.js'
 
 const projectsResponse: ProjectDiscoveryResponse = {
@@ -30,6 +30,23 @@ const gitStatus: GitStatusSummary = {
   error: null,
 }
 
+const runtimeStatus: RuntimeSummary = {
+  repositoryId: 'repo_123',
+  status: 'running',
+  processes: [{ pid: 123, parentPid: 100, executable: 'node.exe' }],
+  ports: [{ port: 3001, address: '::1', pid: 123 }],
+  primaryUrl: 'http://localhost:3001',
+  error: null,
+}
+
+const runtimeBatch = {
+  statuses: [runtimeStatus],
+  durationMs: 8.4,
+  processSnapshotDurationMs: 5.1,
+  portSnapshotDurationMs: 7.2,
+  cached: false,
+}
+
 describe('DevRadar agent', () => {
   it('returns its health metadata', async () => {
     const response = await request(createAgentApp().callback()).get('/health')
@@ -48,31 +65,44 @@ describe('DevRadar agent', () => {
       gitStatus: {
         inspectProjects: async () => ({ statuses: [gitStatus], durationMs: 4.2, cached: false }),
       },
+      runtime: { inspectProjects: async () => runtimeBatch },
     }).callback()).get('/projects')
 
     expect(response.status).toBe(200)
     expect(response.body).toEqual({
       ...projectsResponse,
-      projects: [{ ...projectsResponse.projects[0], git: gitStatus }],
+      projects: [{ ...projectsResponse.projects[0], git: gitStatus, runtime: runtimeStatus }],
       gitDurationMs: 4.2,
       gitCached: false,
+      runtimeDurationMs: 8.4,
+      processSnapshotDurationMs: 5.1,
+      portSnapshotDurationMs: 7.2,
+      runtimeCached: false,
     })
   })
 
-  it('bypasses only the Git cache on explicit refresh', async () => {
-    let forceValue = false
+  it('bypasses Git and runtime caches on explicit refresh', async () => {
+    let gitForceValue = false
+    let runtimeForceValue = false
     const response = await request(createAgentApp({
       projectDiscovery: { getProjects: async () => projectsResponse },
       gitStatus: {
         inspectProjects: async (_projects, options) => {
-          forceValue = options?.force ?? false
+          gitForceValue = options?.force ?? false
           return { statuses: [gitStatus], durationMs: 1, cached: false }
+        },
+      },
+      runtime: {
+        inspectProjects: async (_projects, options) => {
+          runtimeForceValue = options?.force ?? false
+          return runtimeBatch
         },
       },
     }).callback()).get('/projects?refresh=1')
 
     expect(response.status).toBe(200)
-    expect(forceValue).toBe(true)
+    expect(gitForceValue).toBe(true)
+    expect(runtimeForceValue).toBe(true)
   })
 
   it('does not expose unknown routes', async () => {

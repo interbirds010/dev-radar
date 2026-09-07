@@ -41,6 +41,16 @@ Dashboard와 Local Agent는 분리한다. Dashboard는 운영체제 정보를 �
 
 GitHub 연동은 향후 별도 remote provider 계층으로 추가해 로컬 수집 책임과 분리한다.
 
+## Windows runtime inspector boundary
+
+- Local Agent의 OS adapter가 전체 process snapshot 1회와 TCP LISTEN snapshot 1회를 수집한다.
+- project마다 OS command를 실행하지 않고, snapshot을 memory에서 project path evidence와 결합한다.
+- command line에 정확한 project path boundary가 있는 process를 직접 연결하고 최대 8단계 자식 process에 ownership을 전파한다.
+- 비슷한 이름이나 공용 runtime 이름만으로 연결하지 않으며 중첩 경로는 가장 구체적인 project만 선택한다.
+- runtime snapshot command는 5초 timeout과 1 MiB buffer 제한을 사용하고 결과는 2초간 별도 cache한다.
+- API에는 PID, parent PID, 안전한 executable 이름, LISTEN port만 제공한다. raw command line은 matching에만 사용하고 응답이나 로그에 포함하지 않는다.
+- localhost URL은 project와 연결된 Nuxt/Vite 등 web runtime의 loopback 또는 wildcard LISTEN port에만 만든다.
+
 ## Future direction
 
 ```text

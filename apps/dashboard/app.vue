@@ -57,6 +57,26 @@ function relativeCommitTime(timestamp: string): string {
     : 'just now'
 }
 
+function runtimeLabel(project: NonNullable<typeof projects.discovery>['projects'][number]): string {
+  if (project.runtime.status === 'running') return 'Running'
+  if (project.runtime.status === 'unknown') return 'Runtime unknown'
+  return 'Stopped'
+}
+
+function processLabel(project: NonNullable<typeof projects.discovery>['projects'][number]): string {
+  const process = project.runtime.processes[0]
+  if (!process) return ''
+  const extra = project.runtime.processes.length - 1
+  return `${process.executable ?? 'Process'} · PID ${process.pid}${extra ? ` · +${extra}` : ''}`
+}
+
+function portUrl(
+  project: NonNullable<typeof projects.discovery>['projects'][number],
+  port: number,
+): string | null {
+  return project.runtime.primaryUrl?.endsWith(`:${port}`) ? project.runtime.primaryUrl : null
+}
+
 onMounted(() => agent.startPolling())
 onBeforeUnmount(() => agent.stopPolling())
 
@@ -202,23 +222,68 @@ watch(
                   </div>
                   <div class="min-w-0">
                     <p class="truncate text-sm font-semibold text-ink">{{ project.name }}</p>
-                    <p class="mt-0.5 truncate font-mono text-xs text-muted" :title="project.path">{{ project.path }}</p>
                   </div>
                 </div>
 
-                <span
-                  v-if="project.git.available && project.git.workingTree"
-                  class="shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium"
-                  :class="project.git.workingTree.clean
-                    ? 'border-accent/20 bg-accent/[0.08] text-accent'
-                    : 'border-amber-300/20 bg-amber-300/[0.08] text-amber-200'"
-                  :title="changeSummary(project)"
-                >
-                  {{ project.git.workingTree.clean ? 'Clean' : `${changeCount(project)} changes` }}
-                </span>
+                <div class="flex shrink-0 flex-wrap justify-end gap-2">
+                  <span
+                    class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium"
+                    :class="project.runtime.status === 'running'
+                      ? 'border-accent/25 bg-accent/10 text-accent'
+                      : project.runtime.status === 'unknown'
+                        ? 'border-amber-300/20 bg-amber-300/[0.08] text-amber-200'
+                        : 'border-line bg-white/[0.025] text-muted'"
+                  >
+                    <span
+                      class="h-1.5 w-1.5 rounded-full"
+                      :class="project.runtime.status === 'running' ? 'bg-accent' : project.runtime.status === 'unknown' ? 'bg-amber-200' : 'border border-muted'"
+                      aria-hidden="true"
+                    />
+                    {{ runtimeLabel(project) }}
+                  </span>
+                  <span
+                    v-if="project.git.available && project.git.workingTree"
+                    class="rounded-full border px-2.5 py-1 text-xs font-medium"
+                    :class="project.git.workingTree.clean
+                      ? 'border-accent/20 bg-accent/[0.08] text-accent'
+                      : 'border-amber-300/20 bg-amber-300/[0.08] text-amber-200'"
+                    :title="changeSummary(project)"
+                  >
+                    {{ project.git.workingTree.clean ? 'Clean' : `${changeCount(project)} changes` }}
+                  </span>
+                </div>
               </div>
 
-              <div v-if="project.git.available" class="mt-4 grid gap-3 border-t border-line/80 pt-3 sm:grid-cols-[0.72fr_1.28fr]">
+              <div class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line/80 pt-3">
+                <span v-if="project.runtime.status === 'running'" class="font-mono text-xs text-muted">
+                  {{ processLabel(project) }}
+                </span>
+                <span v-else-if="project.runtime.status === 'unknown'" class="text-xs text-amber-200">
+                  {{ project.runtime.error === 'timeout' ? 'Runtime inspection timed out.' : 'Runtime inspection unavailable.' }}
+                </span>
+                <span v-else class="text-xs text-muted">No matching local process.</span>
+
+                <div v-if="project.runtime.ports.length" class="flex flex-wrap items-center gap-2">
+                  <template v-for="port in project.runtime.ports.slice(0, 3)" :key="`${port.pid}:${port.address}:${port.port}`">
+                    <a
+                      v-if="portUrl(project, port.port)"
+                      class="rounded-md border border-accent/20 bg-accent/[0.07] px-2 py-1 font-mono text-xs text-accent transition hover:bg-accent/[0.12] focus:outline-none focus:ring-2 focus:ring-accent/40"
+                      :href="portUrl(project, port.port) ?? undefined"
+                      target="_blank"
+                      rel="noreferrer"
+                      :title="`Open ${portUrl(project, port.port)}`"
+                    >
+                      :{{ port.port }}
+                    </a>
+                    <span v-else class="rounded-md border border-line bg-white/[0.025] px-2 py-1 font-mono text-xs text-ink" :title="`${port.address} · PID ${port.pid}`">
+                      :{{ port.port }}
+                    </span>
+                  </template>
+                  <span v-if="project.runtime.ports.length > 3" class="font-mono text-xs text-muted">+{{ project.runtime.ports.length - 3 }}</span>
+                </div>
+              </div>
+
+              <div v-if="project.git.available" class="mt-3 grid gap-3 border-t border-line/60 pt-3 sm:grid-cols-[0.72fr_1.28fr]">
                 <div>
                   <p class="font-mono text-xs uppercase tracking-[0.12em] text-muted">Branch</p>
                   <p class="mt-1 truncate font-mono text-sm text-ink">{{ branchLabel(project) }}</p>
@@ -260,6 +325,10 @@ watch(
                   {{ project.git.error === 'timeout' ? 'The inspection timed out.' : 'The repository could not be inspected.' }}
                 </p>
               </div>
+
+              <p class="mt-3 truncate border-t border-line/60 pt-3 font-mono text-xs text-muted" :title="project.path">
+                {{ project.path }}
+              </p>
             </li>
           </ul>
 

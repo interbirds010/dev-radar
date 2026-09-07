@@ -43,8 +43,30 @@ export interface GitStatusSummary {
   error: 'timeout' | 'unavailable' | null
 }
 
+export interface RuntimeProcessSummary {
+  pid: number
+  parentPid: number | null
+  executable: string | null
+}
+
+export interface RuntimePortSummary {
+  port: number
+  address: string
+  pid: number
+}
+
+export interface RuntimeSummary {
+  repositoryId: string
+  status: 'running' | 'stopped' | 'unknown'
+  processes: RuntimeProcessSummary[]
+  ports: RuntimePortSummary[]
+  primaryUrl: string | null
+  error: 'timeout' | 'unavailable' | null
+}
+
 export interface ProjectOverview extends ProjectSummary {
   git: GitStatusSummary
+  runtime: RuntimeSummary
 }
 
 export interface ProjectDiscoveryWarning {
@@ -64,4 +86,8 @@ export interface ProjectOverviewResponse extends Omit<ProjectDiscoveryResponse, 
   projects: ProjectOverview[]
   gitDurationMs: number
   gitCached: boolean
+  runtimeDurationMs: number
+  processSnapshotDurationMs: number | null
+  portSnapshotDurationMs: number | null
+  runtimeCached: boolean
 }

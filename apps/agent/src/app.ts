@@ -9,16 +9,22 @@ import {
   GIT_COMMAND_TIMEOUT_MS,
   GIT_INSPECTION_CONCURRENCY,
   GIT_STATUS_CACHE_TTL_MS,
+  RUNTIME_COMMAND_TIMEOUT_MS,
+  RUNTIME_PROCESS_TREE_MAX_DEPTH,
+  RUNTIME_SNAPSHOT_CACHE_TTL_MS,
   isDashboardOriginAllowed,
 } from './config.js'
 import { createProjectDiscoveryService, type ProjectDiscoveryService } from './project-service.js'
 import { createGitAdapter } from './git-adapter.js'
 import { createGitInspector } from './git-inspector.js'
 import { createGitStatusService, type GitStatusService } from './git-service.js'
+import { createPowerShellRunner, createWindowsRuntimeAdapter } from './process-adapter.js'
+import { createRuntimeService, type RuntimeService } from './runtime-service.js'
 
 export interface AgentAppOptions {
   projectDiscovery?: ProjectDiscoveryService
   gitStatus?: GitStatusService
+  runtime?: RuntimeService
 }
 
 export function createAgentApp(options: AgentAppOptions = {}): Koa {
@@ -32,6 +38,13 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
     inspector: createGitInspector(createGitAdapter({ timeoutMs: GIT_COMMAND_TIMEOUT_MS })),
     concurrency: GIT_INSPECTION_CONCURRENCY,
     cacheTtlMs: GIT_STATUS_CACHE_TTL_MS,
+  })
+  const runtime = options.runtime ?? createRuntimeService({
+    adapter: createWindowsRuntimeAdapter(createPowerShellRunner({
+      timeoutMs: RUNTIME_COMMAND_TIMEOUT_MS,
+    })),
+    cacheTtlMs: RUNTIME_SNAPSHOT_CACHE_TTL_MS,
+    maxTreeDepth: RUNTIME_PROCESS_TREE_MAX_DEPTH,
   })
   app.use(
     cors({
@@ -58,20 +71,30 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
 
     if (context.method === 'GET' && context.path === '/projects') {
       const discovery = await projectDiscovery.getProjects()
-      const inspection = await gitStatus.inspectProjects(discovery.projects, {
-        force: context.query.refresh === '1',
-      })
+      const force = context.query.refresh === '1'
+      const [inspection, runtimeInspection] = await Promise.all([
+        gitStatus.inspectProjects(discovery.projects, { force }),
+        runtime.inspectProjects(discovery.projects, { force }),
+      ])
       const statusByRepositoryId = new Map(
         inspection.statuses.map((status) => [status.repositoryId, status]),
+      )
+      const runtimeByRepositoryId = new Map(
+        runtimeInspection.statuses.map((status) => [status.repositoryId, status]),
       )
       const response: ProjectOverviewResponse = {
         ...discovery,
         projects: discovery.projects.map((project) => ({
           ...project,
           git: statusByRepositoryId.get(project.id)!,
+          runtime: runtimeByRepositoryId.get(project.id)!,
         })),
         gitDurationMs: inspection.durationMs,
         gitCached: inspection.cached,
+        runtimeDurationMs: runtimeInspection.durationMs,
+        processSnapshotDurationMs: runtimeInspection.processSnapshotDurationMs,
+        portSnapshotDurationMs: runtimeInspection.portSnapshotDurationMs,
+        runtimeCached: runtimeInspection.cached,
       }
       context.status = 200
       context.body = response
