@@ -1,18 +1,19 @@
-import type { ProjectDiscoveryResponse } from '@dev-radar/shared'
+import type { ProjectOverviewResponse } from '@dev-radar/shared'
 
 export type ProjectLoadStatus = 'idle' | 'loading' | 'ready' | 'unavailable'
 
 export const useProjectsStore = defineStore('projects', () => {
   const config = useRuntimeConfig()
   const status = ref<ProjectLoadStatus>('idle')
-  const discovery = ref<ProjectDiscoveryResponse | null>(null)
+  const discovery = ref<ProjectOverviewResponse | null>(null)
 
-  async function loadProjects(): Promise<void> {
+  async function loadProjects(force = false): Promise<void> {
     status.value = 'loading'
 
     try {
-      discovery.value = await $fetch<ProjectDiscoveryResponse>('/projects', {
+      discovery.value = await $fetch<ProjectOverviewResponse>('/projects', {
         baseURL: config.public.agentBaseUrl,
+        query: force ? { refresh: '1' } : undefined,
         retry: 0,
         timeout: 15_000,
       })

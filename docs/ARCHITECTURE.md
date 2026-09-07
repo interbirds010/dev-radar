@@ -27,6 +27,18 @@ Dashboard와 Local Agent는 분리한다. Dashboard는 운영체제 정보를 �
 - 개별 directory 오류는 제한된 warning으로 남기고 나머지 탐색을 계속한다.
 - 결과는 15초 동안 process memory에 cache하며 Dashboard health polling과 분리한다.
 
+## Local Git inspector boundary
+
+- 모든 Git subprocess 실행은 Local Agent의 `git-adapter`에 격리한다.
+- repository path와 Git arguments는 shell 문자열이 아닌 argument array로 전달한다.
+- command timeout은 3초, stdout/stderr buffer는 64 KiB로 제한한다.
+- 최대 4개 repository를 동시에 검사하며 Git 결과는 4초간 별도 cache한다.
+- Dashboard의 명시적 refresh는 Git cache만 우회한다.
+- status, local HEAD, remote URL, local upstream tracking ref만 읽는다.
+- `fetch`, `pull`, `push`, `remote update`를 실행하지 않으므로 ahead/behind는 현재 로컬 tracking ref 기준이다.
+- diff와 source contents, credential helper, token, SSH key는 읽지 않는다.
+- remote URL의 userinfo, query, fragment는 API 응답 전에 제거한다.
+
 GitHub 연동은 향후 별도 remote provider 계층으로 추가해 로컬 수집 책임과 분리한다.
 
 ## Future direction

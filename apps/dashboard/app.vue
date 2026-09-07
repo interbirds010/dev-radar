@@ -18,6 +18,45 @@ const statusMessage = computed(() => {
   return 'Looking for the local agent.'
 })
 
+const relativeTimeFormatter = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
+
+function branchLabel(project: NonNullable<typeof projects.discovery>['projects'][number]): string {
+  if (!project.git.available) return 'Git unavailable'
+  if (project.git.detached) return `Detached · ${project.git.head?.shortSha ?? 'no HEAD'}`
+  return project.git.branch ?? 'Unborn branch'
+}
+
+function changeCount(project: NonNullable<typeof projects.discovery>['projects'][number]): number {
+  const tree = project.git.workingTree
+  return tree ? tree.staged + tree.modified + tree.untracked + tree.conflicted : 0
+}
+
+function changeSummary(project: NonNullable<typeof projects.discovery>['projects'][number]): string {
+  const tree = project.git.workingTree
+  if (!tree) return 'Git status unavailable'
+  if (tree.clean) return 'Clean'
+
+  return [
+    tree.staged ? `${tree.staged} staged` : '',
+    tree.modified ? `${tree.modified} modified` : '',
+    tree.untracked ? `${tree.untracked} untracked` : '',
+    tree.conflicted ? `${tree.conflicted} conflicted` : '',
+  ].filter(Boolean).join(' · ')
+}
+
+function relativeCommitTime(timestamp: string): string {
+  const elapsedSeconds = Math.round((new Date(timestamp).getTime() - Date.now()) / 1000)
+  const intervals = [
+    { unit: 'day' as const, seconds: 86_400 },
+    { unit: 'hour' as const, seconds: 3_600 },
+    { unit: 'minute' as const, seconds: 60 },
+  ]
+  const interval = intervals.find(({ seconds }) => Math.abs(elapsedSeconds) >= seconds)
+  return interval
+    ? relativeTimeFormatter.format(Math.round(elapsedSeconds / interval.seconds), interval.unit)
+    : 'just now'
+}
+
 onMounted(() => agent.startPolling())
 onBeforeUnmount(() => agent.stopPolling())
 
@@ -119,7 +158,7 @@ watch(
               class="shrink-0 rounded-lg border border-line px-3 py-2 text-sm font-medium text-ink transition hover:border-slate-500 hover:bg-white/[0.04] focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:cursor-wait disabled:opacity-50"
               type="button"
               :disabled="projects.status === 'loading'"
-              @click="projects.loadProjects"
+              @click="projects.loadProjects(true)"
             >
               Refresh
             </button>
@@ -147,21 +186,79 @@ watch(
             </div>
           </div>
 
-          <ul v-else-if="projects.discovery?.projects.length" class="mt-4 space-y-2" aria-label="Discovered projects">
+          <ul v-else-if="projects.discovery?.projects.length" class="mt-4 space-y-3" aria-label="Discovered projects">
             <li
               v-for="project in projects.discovery.projects"
               :key="project.id"
-              class="flex items-center gap-4 rounded-xl border border-line bg-black/10 px-4 py-3.5"
+              class="rounded-xl border border-line bg-black/10 px-4 py-4"
             >
-              <div class="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-line bg-white/[0.025] text-accent" aria-hidden="true">
-                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
-                  <path d="M3.5 6.5h6l2 2H20.5v10h-17z" />
-                  <path d="M3.5 8.5h17" />
-                </svg>
+              <div class="flex items-start justify-between gap-4">
+                <div class="flex min-w-0 items-center gap-3">
+                  <div class="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-line bg-white/[0.025] text-accent" aria-hidden="true">
+                    <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                      <path d="M3.5 6.5h6l2 2H20.5v10h-17z" />
+                      <path d="M3.5 8.5h17" />
+                    </svg>
+                  </div>
+                  <div class="min-w-0">
+                    <p class="truncate text-sm font-semibold text-ink">{{ project.name }}</p>
+                    <p class="mt-0.5 truncate font-mono text-xs text-muted" :title="project.path">{{ project.path }}</p>
+                  </div>
+                </div>
+
+                <span
+                  v-if="project.git.available && project.git.workingTree"
+                  class="shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium"
+                  :class="project.git.workingTree.clean
+                    ? 'border-accent/20 bg-accent/[0.08] text-accent'
+                    : 'border-amber-300/20 bg-amber-300/[0.08] text-amber-200'"
+                  :title="changeSummary(project)"
+                >
+                  {{ project.git.workingTree.clean ? 'Clean' : `${changeCount(project)} changes` }}
+                </span>
               </div>
-              <div class="min-w-0">
-                <p class="truncate text-sm font-medium text-ink">{{ project.name }}</p>
-                <p class="mt-1 truncate font-mono text-xs text-muted" :title="project.path">{{ project.path }}</p>
+
+              <div v-if="project.git.available" class="mt-4 grid gap-3 border-t border-line/80 pt-3 sm:grid-cols-[0.72fr_1.28fr]">
+                <div>
+                  <p class="font-mono text-xs uppercase tracking-[0.12em] text-muted">Branch</p>
+                  <p class="mt-1 truncate font-mono text-sm text-ink">{{ branchLabel(project) }}</p>
+                  <p class="mt-1 text-xs text-muted">{{ changeSummary(project) }}</p>
+                </div>
+
+                <div v-if="project.git.head" class="min-w-0">
+                  <p class="font-mono text-xs uppercase tracking-[0.12em] text-muted">Last commit</p>
+                  <div class="mt-1 flex min-w-0 items-baseline gap-2">
+                    <span class="shrink-0 font-mono text-sm text-accent">{{ project.git.head.shortSha }}</span>
+                    <span class="truncate text-sm text-ink" :title="project.git.head.subject">{{ project.git.head.subject }}</span>
+                  </div>
+                  <time class="mt-1 block text-xs text-muted" :datetime="project.git.head.committedAt">
+                    {{ relativeCommitTime(project.git.head.committedAt) }}
+                  </time>
+                </div>
+                <div v-else class="text-sm text-muted">No commits yet.</div>
+              </div>
+
+              <div v-if="project.git.available" class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line/60 pt-3 text-xs text-muted">
+                <span
+                  v-if="project.git.upstream"
+                  class="font-mono"
+                  title="Based on local Git tracking refs. No fetch is performed."
+                >
+                  Local tracking · {{ project.git.upstream.name }}
+                  <span class="ml-1 text-ink">↑{{ project.git.upstream.ahead }} ↓{{ project.git.upstream.behind }}</span>
+                </span>
+                <span v-else>No upstream</span>
+                <span v-if="project.git.originUrl" class="min-w-0 truncate font-mono" :title="project.git.originUrl">
+                  origin · {{ project.git.originUrl }}
+                </span>
+                <span v-else>No origin</span>
+              </div>
+
+              <div v-else class="mt-4 border-t border-line/80 pt-3">
+                <p class="text-sm text-rose-300">Git status unavailable</p>
+                <p class="mt-1 text-xs text-muted">
+                  {{ project.git.error === 'timeout' ? 'The inspection timed out.' : 'The repository could not be inspected.' }}
+                </p>
               </div>
             </li>
           </ul>

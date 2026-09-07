@@ -121,6 +121,17 @@ describe('repository discovery', () => {
     )
   })
 
+  it('keeps duplicate project names distinct by path identity', async () => {
+    const root = await createTemporaryDirectory()
+    await createRepository(join(root, 'group-a', 'same-name'))
+    await createRepository(join(root, 'group-b', 'same-name'))
+
+    const result = await discoverRepositories({ scanRoot: root })
+
+    expect(result.projects.map((project) => project.name)).toEqual(['same-name', 'same-name'])
+    expect(new Set(result.projects.map((project) => project.id)).size).toBe(2)
+  })
+
   it('does not follow symbolic links or junctions', async () => {
     const root = await createTemporaryDirectory()
     const linkedTarget = await createTemporaryDirectory()
