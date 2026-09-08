@@ -4,7 +4,6 @@ import { handoffReady } from './utils/handoff'
 import { useHandoff } from './composables/useHandoff'
 import { useWorkContextEditor } from './composables/useWorkContextEditor'
 import {
-  githubUnavailableMessage,
   selectProjects,
   summarizeGitHub,
   summarizeProjects,
@@ -66,36 +65,36 @@ const visibleProjects = computed(() => selectProjects(allProjects.value, {
 }))
 const hasActiveView = computed(() => Boolean(searchQuery.value.trim()) || activeFilter.value !== 'all')
 const filterOptions = computed<Array<{ value: ProjectFilter, label: string, count: number }>>(() => [
-  { value: 'all', label: 'All', count: overview.value.total },
-  { value: 'healthy', label: 'Healthy', count: filterCount('healthy') },
-  { value: 'attention', label: 'Attention', count: filterCount('attention') },
-  { value: 'unknown', label: 'Unknown', count: filterCount('unknown') },
-  { value: 'running', label: 'Running', count: overview.value.running },
-  { value: 'changes', label: 'Changes', count: overview.value.changes },
+  { value: 'all', label: '전체', count: overview.value.total },
+  { value: 'healthy', label: '정상', count: filterCount('healthy') },
+  { value: 'attention', label: '확인 필요', count: filterCount('attention') },
+  { value: 'unknown', label: '확인 불가', count: filterCount('unknown') },
+  { value: 'running', label: '실행 중', count: overview.value.running },
+  { value: 'changes', label: '변경 사항', count: overview.value.changes },
 ])
 
 const statusLabel = computed(() => {
-  if (agent.status === 'connected') return 'Connected'
-  if (agent.status === 'disconnected') return 'Disconnected'
-  return 'Checking'
+  if (agent.status === 'connected') return '연결됨'
+  if (agent.status === 'disconnected') return '연결 끊김'
+  return '확인 중'
 })
 
 const statusMessage = computed(() => {
   if (agent.status === 'connected') {
-    return `Local agent v${agent.health?.version ?? '0.1.0'} is responding.`
+    return `로컬 에이전트 v${agent.health?.version ?? '0.1.0'}가 응답하고 있습니다.`
   }
   if (agent.status === 'disconnected') {
-    return 'Start the local agent to begin monitoring.'
+    return '프로젝트를 확인하려면 로컬 에이전트를 실행하세요.'
   }
-  return 'Looking for the local agent.'
+  return '로컬 에이전트를 찾고 있습니다.'
 })
 
-const relativeTimeFormatter = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
+const relativeTimeFormatter = new Intl.RelativeTimeFormat('ko', { numeric: 'auto' })
 
 function branchLabel(project: NonNullable<typeof projects.discovery>['projects'][number]): string {
-  if (!project.git.available) return 'Git unavailable'
-  if (project.git.detached) return `Detached · ${project.git.head?.shortSha ?? 'no HEAD'}`
-  return project.git.branch ?? 'Unborn branch'
+  if (!project.git.available) return 'Git 확인 불가'
+  if (project.git.detached) return `분리된 HEAD · ${project.git.head?.shortSha ?? 'HEAD 없음'}`
+  return project.git.branch ?? '첫 커밋 전'
 }
 
 function changeCount(project: NonNullable<typeof projects.discovery>['projects'][number]): number {
@@ -105,14 +104,14 @@ function changeCount(project: NonNullable<typeof projects.discovery>['projects']
 
 function changeSummary(project: NonNullable<typeof projects.discovery>['projects'][number]): string {
   const tree = project.git.workingTree
-  if (!tree) return 'Git status unavailable'
-  if (tree.clean) return 'Clean'
+  if (!tree) return 'Git 상태 확인 불가'
+  if (tree.clean) return '변경 없음'
 
   return [
-    tree.staged ? `${tree.staged} staged` : '',
-    tree.modified ? `${tree.modified} modified` : '',
-    tree.untracked ? `${tree.untracked} untracked` : '',
-    tree.conflicted ? `${tree.conflicted} conflicted` : '',
+    tree.staged ? `스테이징 ${tree.staged}` : '',
+    tree.modified ? `수정 ${tree.modified}` : '',
+    tree.untracked ? `추적 안 됨 ${tree.untracked}` : '',
+    tree.conflicted ? `충돌 ${tree.conflicted}` : '',
   ].filter(Boolean).join(' · ')
 }
 
@@ -126,20 +125,20 @@ function relativeCommitTime(timestamp: string): string {
   const interval = intervals.find(({ seconds }) => Math.abs(elapsedSeconds) >= seconds)
   return interval
     ? relativeTimeFormatter.format(Math.round(elapsedSeconds / interval.seconds), interval.unit)
-    : 'just now'
+    : '방금'
 }
 
 function runtimeLabel(project: NonNullable<typeof projects.discovery>['projects'][number]): string {
-  if (project.runtime.status === 'running') return 'Running'
-  if (project.runtime.status === 'unknown') return 'Runtime unknown'
-  return 'Stopped'
+  if (project.runtime.status === 'running') return '실행 중'
+  if (project.runtime.status === 'unknown') return '확인 불가'
+  return '중지됨'
 }
 
 function processLabel(project: NonNullable<typeof projects.discovery>['projects'][number]): string {
   const process = project.runtime.processes[0]
   if (!process) return ''
   const extra = project.runtime.processes.length - 1
-  return `${process.executable ?? 'Process'} · PID ${process.pid}${extra ? ` · +${extra}` : ''}`
+  return `${process.executable ?? '프로세스'} · PID ${process.pid}${extra ? ` · +${extra}` : ''}`
 }
 
 function portUrl(
@@ -197,7 +196,7 @@ async function openWorkContext(projectId: string): Promise<void> {
 }
 
 function requestCloseWorkContext(): void {
-  if (editor.isDirty.value && !window.confirm('Discard unsaved Work Context changes?')) return
+  if (editor.isDirty.value && !window.confirm('저장하지 않은 작업 문맥 변경을 취소할까요?')) return
   workContextDialog.value?.close()
   editor.close()
 }
@@ -222,7 +221,7 @@ async function saveWorkContext(): Promise<void> {
 }
 
 async function clearWorkContext(): Promise<void> {
-  if (!editor.project.value || !window.confirm('Clear this project Work Context?')) return
+  if (!editor.project.value || !window.confirm('이 프로젝트의 작업 문맥을 모두 비울까요?')) return
   editor.saveStatus.value = 'saving'
   try {
     await workContexts.remove(editor.project.value.id)
@@ -244,16 +243,60 @@ function healthTone(health: ProjectHealthSummary | undefined): string {
 
 function incompleteCoverage(health: ProjectHealthSummary): string | null {
   const source = health.coverage.find(({ status }) => ['unavailable', 'stale', 'partial'].includes(status))
-  return source ? `${source.source} coverage ${source.status}` : null
+  if (!source) return null
+  const sourceLabel = { 'local-git': '로컬 Git', runtime: '실행 상태', github: 'GitHub' }[source.source]
+  const statusLabel = source.status === 'stale' ? '정보가 오래됨' : source.status === 'partial' ? '일부만 확인됨' : '확인 불가'
+  return `${sourceLabel} · ${statusLabel}`
 }
 
 function ciLabel(github: GitHubSummary): string {
-  if (!github.ci) return 'CI unknown'
-  if (github.ci.status === 'passing') return 'CI passing'
-  if (github.ci.status === 'failing') return 'CI failed'
-  if (github.ci.status === 'running') return 'CI running'
-  if (github.ci.status === 'none') return 'No Actions'
-  return 'CI unknown'
+  if (!github.ci) return 'CI 확인 불가'
+  if (github.ci.status === 'passing') return 'CI 통과'
+  if (github.ci.status === 'failing') return 'CI 실패'
+  if (github.ci.status === 'running') return 'CI 실행 중'
+  if (github.ci.status === 'none') return '워크플로 없음'
+  return 'CI 확인 불가'
+}
+
+function healthLabel(health: ProjectHealthSummary | undefined): string {
+  if (health?.status === 'healthy') return '정상'
+  if (health?.status === 'attention') return '확인 필요'
+  if (projects.healthStatus === 'loading') return '평가 중'
+  return '확인 불가'
+}
+
+function healthReason(health: ProjectHealthSummary): string {
+  if (health.status === 'healthy') return '확인할 문제가 없습니다.'
+  if (health.status === 'unknown') return '필요한 상태 정보를 충분히 확인하지 못했습니다.'
+  const messages: Record<string, string> = {
+    git_conflict: 'Git 충돌을 해결해야 합니다.',
+    github_ci_failing: 'GitHub CI가 실패했습니다.',
+    github_review_requested: '검토 요청된 Pull Request가 있습니다.',
+    local_tracking_behind: '로컬 브랜치가 tracking 브랜치보다 뒤에 있습니다.',
+    local_git_unavailable: '로컬 Git 상태를 확인할 수 없습니다.',
+    runtime_unknown: '프로젝트 실행 상태를 확인할 수 없습니다.',
+    working_tree_dirty: '커밋하지 않은 로컬 변경 사항이 있습니다.',
+  }
+  return messages[health.issues[0]?.code ?? ''] ?? '확인이 필요한 항목이 있습니다.'
+}
+
+function healthIssueTitle(code: string): string {
+  return {
+    git_conflict: 'Git 충돌 해결', github_ci_failing: '실패한 CI 수정', github_review_requested: '검토 요청 확인',
+    local_tracking_behind: '뒤처진 로컬 브랜치 확인', local_git_unavailable: '로컬 Git 확인 불가',
+    runtime_unknown: '실행 상태 확인 불가', working_tree_dirty: '로컬 변경 사항 확인',
+  }[code] ?? '상태 확인 필요'
+}
+
+function severityLabel(severity: string): string {
+  return { critical: '긴급', high: '높음', medium: '보통', low: '낮음' }[severity] ?? severity
+}
+
+function githubUnavailableMessageKo(status: GitHubSummary['status']): string {
+  if (status === 'unsupported') return '연결된 GitHub 저장소가 없습니다. 로컬 상태는 계속 확인합니다.'
+  if (status === 'unauthenticated') return 'GitHub 인증이 필요합니다. 로컬 상태는 계속 확인합니다.'
+  if (status === 'timeout') return 'GitHub 확인 시간이 초과되었습니다. 로컬 상태는 계속 확인합니다.'
+  return 'GitHub 정보를 확인할 수 없습니다. 로컬 상태는 계속 확인합니다.'
 }
 
 function remoteRelation(
@@ -263,10 +306,10 @@ function remoteRelation(
   if (!github.repository || !github.remote || !project.git.head) return null
   if (project.git.branch === github.repository.defaultBranch) {
     return project.git.head.sha === github.remote.defaultBranchSha
-      ? 'Matches local HEAD'
-      : 'Remote differs from local HEAD'
+      ? '로컬 HEAD와 일치'
+      : '원격 HEAD가 로컬과 다름'
   }
-  return `Default branch HEAD ${github.remote.defaultBranchSha.slice(0, 7)}`
+  return `기본 브랜치 HEAD ${github.remote.defaultBranchSha.slice(0, 7)}`
 }
 
 function clearView(): void {
@@ -306,9 +349,9 @@ watch(
           <span class="text-sm font-semibold tracking-wide text-ink">DevRadar</span>
         </div>
         <div class="text-right">
-          <span class="block font-mono text-xs uppercase tracking-[0.16em] text-muted">Local + GitHub</span>
+          <span class="block font-mono text-xs uppercase tracking-[0.16em] text-muted">로컬 + GitHub</span>
           <time v-if="projects.lastUpdatedAt" class="mt-0.5 hidden text-xs text-slate-500 sm:block" :datetime="projects.lastUpdatedAt.toISOString()">
-            Updated {{ projects.lastUpdatedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }}
+            마지막 확인 {{ projects.lastUpdatedAt.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) }}
           </time>
         </div>
       </div>
@@ -316,31 +359,31 @@ watch(
 
     <main class="mx-auto max-w-7xl px-5 py-10 sm:px-8 sm:py-14">
       <section class="mb-8 max-w-2xl">
-        <p class="mb-3 font-mono text-xs uppercase tracking-[0.2em] text-accent">Control center</p>
-        <h1 class="text-3xl font-semibold tracking-[-0.035em] text-ink sm:text-4xl">Local development, in view.</h1>
-        <p class="mt-4 max-w-xl text-base leading-7 text-muted">See the health of your local workspace from one quiet, focused dashboard.</p>
+        <p class="mb-3 font-mono text-xs uppercase tracking-[0.2em] text-accent">개발 관제</p>
+        <h1 class="text-3xl font-semibold tracking-[-0.035em] text-ink sm:text-4xl">개발 작업을 한눈에.</h1>
+        <p class="mt-4 max-w-xl text-base leading-7 text-muted">로컬 프로젝트의 자동 감지 상태와 작업 문맥을 한곳에서 확인하세요.</p>
       </section>
 
-      <section v-if="projects.discovery" class="mb-5 overflow-hidden rounded-2xl border border-line bg-panel/75" aria-label="Workspace overview">
+      <section v-if="projects.discovery" class="mb-5 overflow-hidden rounded-2xl border border-line bg-panel/75" aria-label="작업 공간 요약">
         <dl class="grid grid-cols-2 divide-x divide-y divide-line sm:grid-cols-5 sm:divide-y-0">
           <div class="p-4 sm:p-5">
-            <dt class="text-xs text-muted">Projects</dt>
+            <dt class="text-xs text-muted">프로젝트</dt>
             <dd class="mt-1 font-mono text-2xl font-medium text-ink">{{ overview.total }}</dd>
           </div>
           <div class="p-4 sm:p-5">
-            <dt class="text-xs text-muted">Running</dt>
+            <dt class="text-xs text-muted">실행 중</dt>
             <dd class="mt-1 font-mono text-2xl font-medium text-accent">{{ overview.running }}</dd>
           </div>
           <div class="p-4 sm:p-5">
-            <dt class="text-xs text-muted">With changes</dt>
+            <dt class="text-xs text-muted">변경 있음</dt>
             <dd class="mt-1 font-mono text-2xl font-medium" :class="overview.changes ? 'text-amber-200' : 'text-ink'">{{ overview.changes }}</dd>
           </div>
           <div class="p-4 sm:p-5">
-            <dt class="text-xs text-muted">Needs attention</dt>
+            <dt class="text-xs text-muted">확인 필요</dt>
             <dd class="mt-1 font-mono text-2xl font-medium" :class="overview.attention ? 'text-amber-200' : 'text-ink'">{{ overview.attention }}</dd>
           </div>
           <div class="col-span-2 p-4 sm:col-span-1 sm:p-5">
-            <dt class="text-xs text-muted">Listening ports</dt>
+            <dt class="text-xs text-muted">수신 포트</dt>
             <dd class="mt-1 font-mono text-2xl font-medium text-ink">{{ overview.listeningPorts }}</dd>
           </div>
         </dl>
@@ -348,13 +391,13 @@ watch(
           v-if="projects.githubStatus === 'ready'"
           class="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line px-4 py-3 text-xs text-muted sm:px-5"
         >
-          <span class="font-medium text-ink">GitHub action queue</span>
-          <span>Reviews <strong class="ml-1 font-mono font-medium" :class="githubMetrics.reviewRequests ? 'text-amber-200' : 'text-ink'">{{ githubMetrics.reviewRequests }}</strong></span>
-          <span>CI failing <strong class="ml-1 font-mono font-medium" :class="githubMetrics.failingCi ? 'text-rose-300' : 'text-ink'">{{ githubMetrics.failingCi }}</strong></span>
-          <span class="ml-auto hidden font-mono text-slate-600 sm:inline">{{ githubMetrics.repositories }} GitHub repositories</span>
+          <span class="font-medium text-ink">GitHub 확인 항목</span>
+          <span>리뷰 요청 <strong class="ml-1 font-mono font-medium" :class="githubMetrics.reviewRequests ? 'text-amber-200' : 'text-ink'">{{ githubMetrics.reviewRequests }}</strong></span>
+          <span>CI 실패 <strong class="ml-1 font-mono font-medium" :class="githubMetrics.failingCi ? 'text-rose-300' : 'text-ink'">{{ githubMetrics.failingCi }}</strong></span>
+          <span class="ml-auto hidden font-mono text-slate-600 sm:inline">GitHub 저장소 {{ githubMetrics.repositories }}개</span>
         </div>
         <div v-else-if="projects.githubStatus === 'loading'" class="border-t border-line px-4 py-3 text-xs text-muted sm:px-5">
-          Loading GitHub metadata separately from local status...
+          로컬 상태와 별도로 GitHub 정보를 불러오는 중입니다...
         </div>
       </section>
 
@@ -362,8 +405,8 @@ watch(
         <section class="min-w-0 rounded-2xl border border-line bg-panel/90 p-6 shadow-panel" aria-labelledby="agent-status-heading">
           <div class="flex items-start justify-between gap-4">
             <div>
-              <p class="font-mono text-xs uppercase tracking-[0.18em] text-muted">Agent</p>
-              <h2 id="agent-status-heading" class="mt-2 text-lg font-medium text-ink">Agent Status</h2>
+              <p class="font-mono text-xs uppercase tracking-[0.18em] text-muted">로컬 에이전트</p>
+              <h2 id="agent-status-heading" class="mt-2 text-lg font-medium text-ink">연결 상태</h2>
             </div>
             <span
               class="inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-medium"
@@ -396,7 +439,7 @@ watch(
                 <path d="M4 17v-5h5" />
                 <path d="M6.1 9A7 7 0 0 1 18 6l2 2M17.9 15A7 7 0 0 1 6 18l-2-2" />
               </svg>
-              Check again
+              다시 확인
             </button>
           </div>
         </section>
@@ -404,17 +447,17 @@ watch(
         <section class="min-h-72 min-w-0 rounded-2xl border border-line bg-panel/90 p-6 shadow-panel" aria-labelledby="projects-heading">
           <div class="flex items-center justify-between gap-4">
             <div>
-              <p class="font-mono text-xs uppercase tracking-[0.18em] text-muted">Workspace</p>
-              <h2 id="projects-heading" class="mt-2 text-lg font-medium text-ink">Projects</h2>
+              <p class="font-mono text-xs uppercase tracking-[0.18em] text-muted">작업 공간</p>
+              <h2 id="projects-heading" class="mt-2 text-lg font-medium text-ink">프로젝트</h2>
             </div>
             <span class="rounded-md border border-line bg-black/10 px-2.5 py-1 font-mono text-xs text-muted">
-              {{ visibleProjects.length }} / {{ overview.total }} shown
+              {{ overview.total }}개 중 {{ visibleProjects.length }}개 표시
             </span>
           </div>
 
           <div v-if="projects.discovery" class="mt-5 flex items-start justify-between gap-4 border-b border-line pb-4">
             <div class="min-w-0">
-              <p class="font-mono text-xs uppercase tracking-[0.14em] text-muted">Scanning</p>
+              <p class="font-mono text-xs uppercase tracking-[0.14em] text-muted">검색 위치</p>
               <p class="mt-1 truncate font-mono text-xs text-slate-400" :title="projects.discovery.scanRoot">
                 {{ projects.discovery.scanRoot }}
               </p>
@@ -425,7 +468,7 @@ watch(
               :disabled="projects.status === 'loading'"
               @click="refreshAll"
             >
-              Refresh
+              새로고침
             </button>
           </div>
 
@@ -434,21 +477,21 @@ watch(
             class="mt-4 rounded-lg border border-amber-300/20 bg-amber-300/[0.07] px-3.5 py-3 text-sm text-amber-100"
             role="status"
           >
-            {{ projects.discovery.warnings.length }} {{ projects.discovery.warnings.length === 1 ? 'directory' : 'directories' }} could not be scanned.
+            폴더 {{ projects.discovery.warnings.length }}개의 내용을 확인하지 못했습니다.
           </div>
 
           <div v-if="projects.discovery" class="mt-4 space-y-3 border-b border-line pb-4">
             <label class="block">
-              <span class="sr-only">Search projects</span>
+              <span class="sr-only">프로젝트 검색</span>
               <input
                 v-model="searchQuery"
                 class="h-10 w-full rounded-lg border border-line bg-black/15 px-3.5 text-sm text-ink outline-none transition placeholder:text-slate-600 hover:border-slate-600 focus:border-accent/60 focus:ring-2 focus:ring-accent/20"
                 type="search"
-                placeholder="Search name, path, branch, or remote"
+                placeholder="이름, 경로, 브랜치 또는 원격 저장소 검색"
               >
             </label>
             <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div class="flex flex-wrap gap-2" aria-label="Filter projects">
+              <div class="flex flex-wrap gap-2" aria-label="프로젝트 필터">
                 <button
                   v-for="option in filterOptions"
                   :key="option.value"
@@ -464,20 +507,20 @@ watch(
                 </button>
               </div>
               <label class="flex items-center gap-2 text-xs text-muted">
-                Sort
+                정렬
                 <select
                   v-model="sortBy"
                   class="h-9 rounded-lg border border-line bg-[#0d1218] px-2.5 text-xs text-ink outline-none focus:border-accent/60 focus:ring-2 focus:ring-accent/20"
                 >
-                  <option value="health">Health priority</option>
-                  <option value="recent">Recent commit</option>
-                  <option value="name">Name</option>
+                  <option value="health">확인 필요 우선</option>
+                  <option value="recent">최근 커밋</option>
+                  <option value="name">이름</option>
                 </select>
               </label>
             </div>
           </div>
 
-          <div v-if="projects.status === 'loading'" class="mt-6 space-y-3" aria-live="polite" aria-label="Loading projects">
+          <div v-if="projects.status === 'loading'" class="mt-6 space-y-3" aria-live="polite" aria-label="프로젝트 불러오는 중">
             <div v-for="item in 3" :key="item" class="h-16 animate-pulse rounded-xl border border-line bg-white/[0.025]" />
           </div>
 
@@ -486,12 +529,12 @@ watch(
             class="mt-6 grid min-h-40 place-items-center rounded-xl border border-dashed border-line bg-black/10 px-6 text-center"
           >
             <div>
-              <p class="text-sm font-medium text-ink">Project discovery is unavailable.</p>
-              <p class="mt-1 text-sm text-muted">Start the local agent to scan your workspace.</p>
+              <p class="text-sm font-medium text-ink">프로젝트를 자동 감지할 수 없습니다.</p>
+              <p class="mt-1 text-sm text-muted">작업 공간을 확인하려면 로컬 에이전트를 실행하세요.</p>
             </div>
           </div>
 
-          <ul v-else-if="visibleProjects.length" class="mt-4 space-y-3" aria-label="Discovered projects">
+          <ul v-else-if="visibleProjects.length" class="mt-4 space-y-3" aria-label="자동 감지된 프로젝트">
             <li
               v-for="project in visibleProjects"
               :key="project.id"
@@ -534,20 +577,20 @@ watch(
                       : 'border-amber-300/20 bg-amber-300/[0.08] text-amber-200'"
                     :title="changeSummary(project)"
                   >
-                    {{ project.git.workingTree.clean ? 'Clean' : `${changeCount(project)} changes` }}
+                    {{ project.git.workingTree.clean ? '변경 없음' : `변경 ${changeCount(project)}개` }}
                   </span>
                 </div>
               </div>
 
-              <p class="mt-4 border-t border-line/80 pt-3 font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-slate-500">Detected</p>
-              <section class="mt-2" :aria-label="`${project.name} health`">
+              <p class="mt-4 border-t border-line/80 pt-3 font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-slate-500">자동 감지</p>
+              <section class="mt-2" :aria-label="`${project.name} 프로젝트 상태`">
                 <div class="flex flex-wrap items-center gap-2">
-                  <p class="mr-auto font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-slate-500">Health</p>
+                  <p class="mr-auto font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-slate-500">프로젝트 상태</p>
                   <span
                     class="rounded-md border px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.1em]"
                     :class="healthTone(healthFor(project.id))"
                   >
-                    {{ healthFor(project.id)?.status ?? (projects.healthStatus === 'loading' ? 'evaluating' : 'unknown') }}
+                    {{ healthLabel(healthFor(project.id)) }}
                   </span>
                 </div>
                 <template v-if="healthFor(project.id)">
@@ -555,7 +598,7 @@ watch(
                     class="mt-2 text-sm font-medium leading-5"
                     :class="healthFor(project.id)?.status === 'attention' ? 'text-amber-100' : 'text-ink'"
                   >
-                    {{ healthFor(project.id)?.primaryReason }}
+                    {{ healthReason(healthFor(project.id)!) }}
                   </p>
                   <ul v-if="(healthFor(project.id)?.issues.length ?? 0) > 1" class="mt-2 space-y-1">
                     <li
@@ -563,8 +606,8 @@ watch(
                       :key="issue.code"
                       class="text-xs text-muted"
                     >
-                      <span class="mr-1 font-mono uppercase text-slate-400">{{ issue.severity }}</span>
-                      {{ issue.title }}
+                      <span class="mr-1 font-mono uppercase text-slate-400">{{ severityLabel(issue.severity) }}</span>
+                      {{ healthIssueTitle(issue.code) }}
                     </li>
                   </ul>
                   <p v-if="incompleteCoverage(healthFor(project.id)!)" class="mt-2 font-mono text-[11px] text-slate-500">
@@ -572,19 +615,59 @@ watch(
                   </p>
                 </template>
                 <p v-else class="mt-2 text-xs text-muted">
-                  {{ projects.healthStatus === 'loading' ? 'Combining local and GitHub signals...' : 'Health evaluation is unavailable.' }}
+                  {{ projects.healthStatus === 'loading' ? '로컬과 GitHub 상태를 함께 평가하는 중입니다...' : '프로젝트 상태를 평가할 수 없습니다.' }}
                 </p>
               </section>
 
-              <p class="mt-4 font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-slate-500">Local</p>
+              <section class="mt-4 border-t border-line/80 pt-3" :aria-label="`${project.name} 작업 문맥`">
+                <div class="flex items-center justify-between gap-3">
+                  <p class="font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-slate-500">작업 문맥</p>
+                  <button type="button" class="min-h-9 rounded-lg border border-line px-3 text-xs text-ink hover:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/40"
+                    :aria-label="`${project.name} 작업 문맥 편집`" @click="openWorkContext(project.id)">편집</button>
+                </div>
+                <template v-if="hasWorkContext(workContextFor(project.id))">
+                  <div v-if="workContextFor(project.id)?.currentFocus" class="mt-2">
+                    <p class="font-mono text-[10px] text-slate-500">현재 작업</p>
+                    <p class="mt-1 max-h-10 overflow-hidden break-words text-sm leading-5 text-ink">{{ workContextFor(project.id)?.currentFocus }}</p>
+                  </div>
+                  <div v-if="pendingActions(workContextFor(project.id)).length" class="mt-3">
+                    <p class="font-mono text-[10px] text-slate-500">다음 작업</p>
+                    <ul class="mt-1 space-y-1">
+                      <li v-for="action in pendingActions(workContextFor(project.id)).slice(0, 2)" :key="action.id" class="flex min-w-0 gap-2 text-xs text-muted">
+                        <span aria-hidden="true">○</span><span class="truncate" :title="action.text">{{ action.text }}</span>
+                      </li>
+                    </ul>
+                    <p class="mt-1 text-xs text-slate-500">
+                      다음 작업 {{ pendingActions(workContextFor(project.id)).length }}개 · 최근 완료 {{ completedActions(workContextFor(project.id)).length }}개
+                    </p>
+                  </div>
+                  <p v-if="workContextFor(project.id)?.blocker" class="mt-3 break-words rounded-lg border border-amber-300/20 bg-amber-300/[0.06] px-3 py-2 text-xs text-amber-200">
+                    <span class="font-medium">막힌 점:</span> {{ workContextFor(project.id)?.blocker }}
+                  </p>
+                  <time class="mt-2 block text-[11px] text-slate-500" :datetime="workContextFor(project.id)?.updatedAt">
+                    {{ relativeCommitTime(workContextFor(project.id)!.updatedAt) }} 업데이트
+                  </time>
+                </template>
+                <div v-else class="mt-2 text-xs text-muted">
+                  <template v-if="workContexts.status === 'loading' || workContexts.status === 'idle'">작업 문맥을 불러오는 중입니다...</template>
+                  <template v-else-if="workContexts.status === 'unavailable'">작업 문맥을 불러올 수 없습니다. 자동 감지 상태에는 영향이 없습니다.</template>
+                  <template v-else>
+                    <p class="text-ink">아직 작업 문맥이 없습니다.</p>
+                    <p class="mt-1 leading-5">현재 작업을 기록해 두면 다음에 바로 이어서 작업할 수 있습니다.</p>
+                  </template>
+                </div>
+              </section>
+
+              <p class="mt-4 border-t border-line/80 pt-3 font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-slate-500">자동 감지 상세</p>
+              <p class="mt-3 font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-slate-500">로컬 상태</p>
               <div class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line/80 pt-3">
                 <span v-if="project.runtime.status === 'running'" class="font-mono text-xs text-muted">
                   {{ processLabel(project) }}
                 </span>
                 <span v-else-if="project.runtime.status === 'unknown'" class="text-xs text-amber-200">
-                  {{ project.runtime.error === 'timeout' ? 'Runtime inspection timed out.' : 'Runtime inspection unavailable.' }}
+                  {{ project.runtime.error === 'timeout' ? '실행 상태 확인 시간이 초과되었습니다.' : '실행 상태를 확인할 수 없습니다.' }}
                 </span>
-                <span v-else class="text-xs text-muted">No matching local process.</span>
+                <span v-else class="text-xs text-muted">일치하는 로컬 프로세스가 없습니다.</span>
 
                 <div v-if="project.runtime.ports.length" class="flex flex-wrap items-center gap-2">
                   <template v-for="port in project.runtime.ports.slice(0, 3)" :key="`${port.pid}:${port.address}:${port.port}`">
@@ -594,7 +677,7 @@ watch(
                       :href="portUrl(project, port.port) ?? undefined"
                       target="_blank"
                       rel="noreferrer"
-                      :title="`Open ${portUrl(project, port.port)}`"
+                      :title="`${portUrl(project, port.port)} 열기`"
                     >
                       :{{ port.port }}
                     </a>
@@ -608,13 +691,13 @@ watch(
 
               <div v-if="project.git.available" class="mt-3 grid gap-3 border-t border-line/60 pt-3 sm:grid-cols-[0.72fr_1.28fr]">
                 <div>
-                  <p class="font-mono text-xs uppercase tracking-[0.12em] text-muted">Branch</p>
+                  <p class="font-mono text-xs uppercase tracking-[0.12em] text-muted">브랜치</p>
                   <p class="mt-1 truncate font-mono text-sm text-ink">{{ branchLabel(project) }}</p>
                   <p class="mt-1 text-xs text-muted">{{ changeSummary(project) }}</p>
                 </div>
 
                 <div v-if="project.git.head" class="min-w-0">
-                  <p class="font-mono text-xs uppercase tracking-[0.12em] text-muted">Last commit</p>
+                  <p class="font-mono text-xs uppercase tracking-[0.12em] text-muted">최근 커밋</p>
                   <div class="mt-1 flex min-w-0 items-baseline gap-2">
                     <span class="shrink-0 font-mono text-sm text-accent">{{ project.git.head.shortSha }}</span>
                     <span class="truncate text-sm text-ink" :title="project.git.head.subject">{{ project.git.head.subject }}</span>
@@ -623,36 +706,36 @@ watch(
                     {{ relativeCommitTime(project.git.head.committedAt) }}
                   </time>
                 </div>
-                <div v-else class="text-sm text-muted">No commits yet.</div>
+                <div v-else class="text-sm text-muted">아직 커밋이 없습니다.</div>
               </div>
 
               <div v-if="project.git.available" class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line/60 pt-3 text-xs text-muted">
                 <span
                   v-if="project.git.upstream"
                   class="font-mono"
-                  title="Based on local Git tracking refs. No fetch is performed."
+                  title="로컬 Git tracking ref 기준이며 fetch는 수행하지 않습니다."
                 >
-                  Local tracking · {{ project.git.upstream.name }}
+                  로컬 tracking · {{ project.git.upstream.name }}
                   <span class="ml-1 text-ink">↑{{ project.git.upstream.ahead }} ↓{{ project.git.upstream.behind }}</span>
                 </span>
-                <span v-else>No upstream</span>
+                <span v-else>upstream 없음</span>
                 <span v-if="project.git.originUrl" class="min-w-0 truncate font-mono" :title="project.git.originUrl">
                   origin · {{ project.git.originUrl }}
                 </span>
-                <span v-else>No origin</span>
+                <span v-else>origin 없음</span>
               </div>
 
               <div v-else class="mt-4 border-t border-line/80 pt-3">
-                <p class="text-sm text-rose-300">Git status unavailable</p>
+                <p class="text-sm text-rose-300">Git 상태를 확인할 수 없습니다.</p>
                 <p class="mt-1 text-xs text-muted">
-                  {{ project.git.error === 'timeout' ? 'The inspection timed out.' : 'The repository could not be inspected.' }}
+                  {{ project.git.error === 'timeout' ? '확인 시간이 초과되었습니다.' : '저장소를 확인하지 못했습니다.' }}
                 </p>
               </div>
 
-              <section class="mt-3 border-t border-line/60 pt-3" :aria-label="`${project.name} GitHub status`">
+              <section class="mt-3 border-t border-line/60 pt-3" :aria-label="`${project.name} GitHub 상태`">
                 <div class="flex items-center justify-between gap-3">
                   <p class="font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-slate-500">GitHub</p>
-                  <span v-if="projects.githubStatus === 'loading'" class="animate-pulse text-xs text-muted">Checking...</span>
+                  <span v-if="projects.githubStatus === 'loading'" class="animate-pulse text-xs text-muted">확인 중...</span>
                 </div>
 
                 <template v-if="githubFor(project.id)?.status === 'available'">
@@ -670,10 +753,10 @@ watch(
                       {{ ciLabel(githubFor(project.id)!) }}
                     </span>
                     <span class="text-xs text-muted">
-                      <strong class="font-mono font-medium text-ink">{{ githubFor(project.id)?.pullRequests?.openCount ?? 0 }}</strong> open PR
+                      열린 PR <strong class="font-mono font-medium text-ink">{{ githubFor(project.id)?.pullRequests?.openCount ?? 0 }}</strong>개
                     </span>
                     <span v-if="githubFor(project.id)?.pullRequests?.reviewRequestedCount" class="text-xs text-amber-200">
-                      <strong class="font-mono font-medium">{{ githubFor(project.id)?.pullRequests?.reviewRequestedCount }}</strong> needs your review
+                      검토 필요 <strong class="font-mono font-medium">{{ githubFor(project.id)?.pullRequests?.reviewRequestedCount }}</strong>개
                     </span>
                   </div>
                   <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
@@ -686,7 +769,7 @@ watch(
                       {{ githubFor(project.id)?.repository?.owner }}/{{ githubFor(project.id)?.repository?.name }}
                     </a>
                     <span v-if="githubFor(project.id)?.remote && githubFor(project.id)?.repository">
-                      {{ githubFor(project.id)?.repository?.defaultBranch }} updated {{ relativeCommitTime(githubFor(project.id)!.remote!.updatedAt) }}
+                      {{ githubFor(project.id)?.repository?.defaultBranch }} · {{ relativeCommitTime(githubFor(project.id)!.remote!.updatedAt) }} 업데이트
                     </span>
                     <span v-if="remoteRelation(project, githubFor(project.id)!)" class="text-slate-400">
                       {{ remoteRelation(project, githubFor(project.id)!) }}
@@ -707,44 +790,10 @@ watch(
                   class="mt-2 text-xs"
                   :class="['unauthenticated', 'timeout'].includes(githubFor(project.id)!.status) ? 'text-amber-200' : 'text-muted'"
                 >
-                  {{ githubUnavailableMessage(githubFor(project.id)!.status) }}
+                  {{ githubUnavailableMessageKo(githubFor(project.id)!.status) }}
                 </p>
                 <p v-else-if="projects.githubStatus === 'unavailable'" class="mt-2 text-xs text-muted">
-                  GitHub metadata is unavailable. Local status is unaffected.
-                </p>
-              </section>
-
-              <section class="mt-4 border-t border-line/80 pt-3" :aria-label="`${project.name} Work Context`">
-                <div class="flex items-center justify-between gap-3">
-                  <p class="font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-slate-500">Work Context</p>
-                  <button type="button" class="min-h-9 rounded-lg border border-line px-3 text-xs text-ink hover:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/40"
-                    :aria-label="`Edit Work Context for ${project.name}`" @click="openWorkContext(project.id)">Edit</button>
-                </div>
-                <template v-if="hasWorkContext(workContextFor(project.id))">
-                  <p v-if="workContextFor(project.id)?.currentFocus" class="mt-2 max-h-10 overflow-hidden break-words text-sm leading-5 text-ink">
-                    {{ workContextFor(project.id)?.currentFocus }}
-                  </p>
-                  <ul v-if="pendingActions(workContextFor(project.id)).length" class="mt-2 space-y-1">
-                    <li v-for="action in pendingActions(workContextFor(project.id)).slice(0, 2)" :key="action.id" class="flex min-w-0 gap-2 text-xs text-muted">
-                      <span aria-hidden="true">○</span><span class="truncate" :title="action.text">{{ action.text }}</span>
-                    </li>
-                  </ul>
-                  <p v-if="pendingActions(workContextFor(project.id)).length" class="mt-1 text-xs text-slate-500">
-                    {{ pendingActions(workContextFor(project.id)).length }} pending · {{ completedActions(workContextFor(project.id)).length }} completed
-                  </p>
-                  <p v-if="workContextFor(project.id)?.blocker" class="mt-2 break-words rounded-lg border border-amber-300/20 bg-amber-300/[0.06] px-3 py-2 text-xs text-amber-200">
-                    <span class="font-medium">User blocker:</span> {{ workContextFor(project.id)?.blocker }}
-                  </p>
-                  <time class="mt-2 block text-[11px] text-slate-500" :datetime="workContextFor(project.id)?.updatedAt">
-                    Updated {{ relativeCommitTime(workContextFor(project.id)!.updatedAt) }}
-                  </time>
-                </template>
-                <p v-else class="mt-2 text-xs text-muted">
-                  {{ workContexts.status === 'loading' || workContexts.status === 'idle'
-                    ? 'Loading Work Context...'
-                    : workContexts.status === 'unavailable'
-                      ? 'Work Context is unavailable. Detected status is unaffected.'
-                      : 'No work context recorded.' }}
+                  GitHub 정보를 확인할 수 없습니다. 로컬 상태에는 영향이 없습니다.
                 </p>
               </section>
 
@@ -753,10 +802,10 @@ watch(
               </p>
               <div class="mt-3 flex flex-wrap items-center gap-2">
                 <button type="button" class="min-h-10 rounded-lg border border-line px-3 text-xs text-ink hover:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:opacity-50"
-                  :disabled="!canHandoff" :aria-label="`Codex Handoff for ${project.name}`" @click="openHandoff(project.id)">
-                  Codex Handoff
+                  :disabled="!canHandoff" :aria-label="`${project.name} Codex 작업 이어가기`" @click="openHandoff(project.id)">
+                  Codex 작업 이어가기
                 </button>
-                <span class="text-xs text-muted">{{ canHandoff ? 'Preview and copy' : 'Waiting for current snapshot...' }}</span>
+                <span class="text-xs text-muted">{{ canHandoff ? '미리보고 복사' : '현재 상태를 준비하는 중...' }}</span>
               </div>
             </li>
           </ul>
@@ -769,9 +818,9 @@ watch(
                   <path d="M3.5 8.5h17" />
                 </svg>
               </div>
-              <p class="mt-4 text-sm font-medium text-ink">{{ hasActiveView ? 'No matching projects.' : 'No projects discovered yet.' }}</p>
+              <p class="mt-4 text-sm font-medium text-ink">{{ hasActiveView ? '조건에 맞는 프로젝트가 없습니다.' : '아직 감지된 프로젝트가 없습니다.' }}</p>
               <p class="mt-1 text-sm text-muted">
-                {{ hasActiveView ? 'Try another search or clear the active filters.' : 'No Git repositories were found under the scan root.' }}
+                {{ hasActiveView ? '다른 검색어를 입력하거나 필터를 초기화해 보세요.' : '검색 위치에서 Git 저장소를 찾지 못했습니다.' }}
               </p>
               <button
                 v-if="hasActiveView"
@@ -779,13 +828,13 @@ watch(
                 type="button"
                 @click="clearView"
               >
-                Clear filters
+                필터 초기화
               </button>
             </div>
           </div>
 
           <p v-if="projects.discovery" class="mt-4 text-right font-mono text-[11px] text-slate-600">
-            Discovery {{ formatDuration(projects.discovery.durationMs) }} · Git {{ formatDuration(projects.discovery.gitDurationMs) }} · Runtime {{ formatDuration(projects.discovery.runtimeDurationMs) }}<template v-if="projects.githubOverview"> · GitHub {{ formatDuration(projects.githubOverview.durationMs) }}{{ projects.githubOverview.cached ? ' cached' : '' }}</template>
+            자동 감지 {{ formatDuration(projects.discovery.durationMs) }} · Git {{ formatDuration(projects.discovery.gitDurationMs) }} · 실행 상태 {{ formatDuration(projects.discovery.runtimeDurationMs) }}<template v-if="projects.githubOverview"> · GitHub {{ formatDuration(projects.githubOverview.durationMs) }}{{ projects.githubOverview.cached ? ' · 캐시 사용' : '' }}</template>
           </p>
         </section>
       </div>
@@ -796,52 +845,56 @@ watch(
       <form v-if="editor.project.value" @submit.prevent="saveWorkContext">
         <div class="flex items-start justify-between gap-3">
           <div class="min-w-0">
-            <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-accent">User-written · local only</p>
-            <h2 id="work-context-title" class="mt-1 break-words text-lg font-semibold">Work Context · {{ editor.project.value.name }}</h2>
+            <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-accent">사용자 작성 · 이 기기에만 저장</p>
+            <h2 id="work-context-title" class="mt-1 break-words text-lg font-semibold">작업 문맥 · {{ editor.project.value.name }}</h2>
           </div>
-          <button autofocus type="button" class="min-h-10 shrink-0 rounded-lg border border-line px-3 text-sm focus:ring-2 focus:ring-accent" @click="requestCloseWorkContext">Close</button>
+          <button autofocus type="button" class="min-h-10 shrink-0 rounded-lg border border-line px-3 text-sm focus:ring-2 focus:ring-accent" @click="requestCloseWorkContext">닫기</button>
         </div>
-        <p id="work-context-description" class="mt-2 text-xs text-muted">Record only the context needed to continue your work. It stays on this device.</p>
+        <p id="work-context-description" class="mt-2 text-xs text-muted">다음에 바로 이어서 작업하는 데 필요한 내용만 기록하세요.</p>
 
-        <label for="current-focus" class="mt-5 block text-xs font-medium text-ink">Current focus</label>
+        <label for="current-focus" class="mt-5 block text-xs font-medium text-ink">현재 작업</label>
+        <p class="mt-1 text-xs text-muted">지금 이 프로젝트에서 집중하고 있는 작업</p>
         <textarea id="current-focus" v-model="editor.draft.value.currentFocus" :maxlength="WORK_CONTEXT_LIMITS.currentFocus" rows="2"
-          placeholder="What are you building or changing?" class="mt-2 w-full resize-y rounded-lg border border-line bg-black/20 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-accent/40" />
+          placeholder="예: 대시보드 한국어 UX 다듬기" class="mt-2 w-full resize-y rounded-lg border border-line bg-black/20 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-accent/40" />
 
         <fieldset class="mt-5">
           <div class="flex items-center justify-between gap-3">
-            <legend class="text-xs font-medium text-ink">Next actions</legend>
+            <legend class="text-xs font-medium text-ink">다음 작업</legend>
             <button type="button" class="min-h-9 rounded-lg border border-line px-3 text-xs text-ink focus:ring-2 focus:ring-accent"
-              :disabled="editor.draft.value.actions.length >= WORK_CONTEXT_LIMITS.actions" @click="editor.addAction">Add action</button>
+              :disabled="editor.draft.value.actions.length >= WORK_CONTEXT_LIMITS.actions" @click="editor.addAction">작업 추가</button>
           </div>
-          <p v-if="!editor.draft.value.actions.length" class="mt-2 rounded-lg border border-dashed border-line px-3 py-4 text-xs text-muted">Add the next concrete step. Completed actions remain as recent history.</p>
+          <p class="mt-1 text-xs text-muted">앞으로 이어서 할 작업</p>
+          <p v-if="!editor.draft.value.actions.length" class="mt-2 rounded-lg border border-dashed border-line px-3 py-4 text-xs text-muted">구체적인 다음 단계를 추가해 보세요. 완료한 작업은 최근 기록으로 남습니다.</p>
           <div v-else class="mt-2 space-y-2">
             <div v-for="action in editor.draft.value.actions" :key="action.id" class="flex items-start gap-2 rounded-lg border border-line/80 p-2">
-              <input v-model="action.completed" type="checkbox" class="mt-3 h-4 w-4 accent-emerald-400" :aria-label="`Mark action ${action.text || 'untitled'} complete`">
+              <input v-model="action.completed" type="checkbox" class="mt-3 h-4 w-4 accent-emerald-400" :aria-label="`${action.text || '이름 없는 작업'} ${action.completed ? '완료 취소' : '완료'}`">
               <input v-model="action.text" :maxlength="WORK_CONTEXT_LIMITS.actionText" required class="min-h-10 min-w-0 flex-1 rounded-md border border-line bg-black/20 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-accent/40"
-                :class="action.completed ? 'text-muted line-through' : 'text-ink'" aria-label="Action text" placeholder="Next action">
-              <button type="button" class="min-h-10 shrink-0 rounded-md px-2 text-xs text-muted hover:text-rose-300 focus:ring-2 focus:ring-accent" :aria-label="`Delete action ${action.text || 'untitled'}`" @click="editor.removeAction(action.id)">Delete</button>
+                :class="action.completed ? 'text-muted line-through' : 'text-ink'" aria-label="작업 내용" placeholder="다음 작업">
+              <button type="button" class="min-h-10 shrink-0 rounded-md px-2 text-xs text-muted hover:text-rose-300 focus:ring-2 focus:ring-accent" :aria-label="`${action.text || '이름 없는 작업'} 삭제`" @click="editor.removeAction(action.id)">삭제</button>
             </div>
           </div>
           <p v-if="editor.draft.value.actions.filter(action => action.completed).length" class="mt-2 text-xs text-muted">
-            {{ editor.draft.value.actions.filter(action => action.completed).length }} completed action(s) retained.
+            최근 완료 {{ editor.draft.value.actions.filter(action => action.completed).length }}개를 보관 중입니다.
           </p>
         </fieldset>
 
-        <label for="work-blocker" class="mt-5 block text-xs font-medium text-ink">Blocker <span class="font-normal text-muted">· user-written, not Health</span></label>
+        <label for="work-blocker" class="mt-5 block text-xs font-medium text-ink">막힌 점 <span class="font-normal text-muted">· 사용자 작성, 자동 감지 아님</span></label>
+        <p class="mt-1 text-xs text-muted">진행을 막고 있는 문제나 확인할 것</p>
         <textarea id="work-blocker" v-model="editor.draft.value.blocker" :maxlength="WORK_CONTEXT_LIMITS.blocker" rows="2"
-          placeholder="What is blocking progress?" class="mt-2 w-full resize-y rounded-lg border border-line bg-black/20 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-accent/40" />
+          placeholder="예: API 응답 형식 확인 필요" class="mt-2 w-full resize-y rounded-lg border border-line bg-black/20 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-accent/40" />
 
-        <label for="work-notes" class="mt-5 block text-xs font-medium text-ink">Notes</label>
+        <label for="work-notes" class="mt-5 block text-xs font-medium text-ink">메모</label>
+        <p class="mt-1 text-xs text-muted">Codex에 넘기거나 나중에 참고할 작업 메모</p>
         <textarea id="work-notes" v-model="editor.draft.value.notes" :maxlength="WORK_CONTEXT_LIMITS.notes" rows="5"
-          placeholder="Decisions, cautions, or state to remember next time." class="mt-2 w-full resize-y rounded-lg border border-line bg-black/20 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-accent/40" />
+          placeholder="결정 사항, 주의할 점, 기억할 상태를 기록하세요." class="mt-2 w-full resize-y rounded-lg border border-line bg-black/20 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-accent/40" />
 
         <div class="mt-5 flex flex-wrap items-center gap-3 border-t border-line pt-4">
           <button type="submit" class="min-h-10 rounded-lg border border-accent/30 bg-accent/10 px-4 text-sm text-accent focus:ring-2 focus:ring-accent disabled:opacity-50"
-            :disabled="editor.saveStatus.value === 'saving' || !workContextFormValid">{{ editor.saveStatus.value === 'saving' ? 'Saving...' : 'Save Work Context' }}</button>
-          <button type="button" class="min-h-10 rounded-lg border border-line px-4 text-sm text-ink focus:ring-2 focus:ring-accent" @click="requestCloseWorkContext">Cancel</button>
-          <button v-if="workContextFor(editor.project.value.id)" type="button" class="min-h-10 rounded-lg px-3 text-xs text-muted hover:text-rose-300 focus:ring-2 focus:ring-accent" @click="clearWorkContext">Clear context</button>
+            :disabled="editor.saveStatus.value === 'saving' || !workContextFormValid">{{ editor.saveStatus.value === 'saving' ? '저장 중...' : '저장' }}</button>
+          <button type="button" class="min-h-10 rounded-lg border border-line px-4 text-sm text-ink focus:ring-2 focus:ring-accent" @click="requestCloseWorkContext">취소</button>
+          <button v-if="workContextFor(editor.project.value.id)" type="button" class="min-h-10 rounded-lg px-3 text-xs text-muted hover:text-rose-300 focus:ring-2 focus:ring-accent" @click="clearWorkContext">작업 문맥 비우기</button>
           <p role="status" aria-live="polite" class="text-xs text-muted">
-            {{ editor.saveStatus.value === 'saved' ? 'Saved locally' : editor.saveStatus.value === 'failed' ? 'Save failed. Your draft is still here.' : editor.isDirty.value ? 'Unsaved changes' : '' }}
+            {{ editor.saveStatus.value === 'saved' ? '이 기기에 저장됨' : editor.saveStatus.value === 'failed' ? '저장하지 못했습니다. 작성 중인 내용은 그대로 있습니다.' : editor.isDirty.value ? '저장하지 않은 변경 사항' : '' }}
           </p>
         </div>
       </form>
@@ -851,17 +904,17 @@ watch(
       @cancel.prevent="closeHandoff">
       <template v-if="handoff.preview.value">
         <div class="flex items-start justify-between gap-3">
-          <h2 id="handoff-title" class="min-w-0 break-words text-lg font-semibold">Codex Handoff · {{ handoff.preview.value.name }}</h2>
-          <button autofocus type="button" class="min-h-10 shrink-0 rounded-lg border border-line px-3 text-sm focus:ring-2 focus:ring-accent" @click="closeHandoff">Close</button>
+          <h2 id="handoff-title" class="min-w-0 break-words text-lg font-semibold">Codex 작업 이어가기 · {{ handoff.preview.value.name }}</h2>
+          <button autofocus type="button" class="min-h-10 shrink-0 rounded-lg border border-line px-3 text-sm focus:ring-2 focus:ring-accent" @click="closeHandoff">닫기</button>
         </div>
-        <p id="handoff-description" class="mt-2 text-xs text-muted">Review this captured snapshot, then copy it into a new Codex task. Nothing is sent automatically.</p>
-        <label for="handoff-preview" class="mt-4 block text-xs text-muted">Prompt preview</label>
+        <p id="handoff-description" class="mt-2 text-xs text-muted">현재 상태와 작업 문맥을 확인한 뒤 새 Codex 작업에 복사하세요. 자동으로 전송되지 않습니다.</p>
+        <label for="handoff-preview" class="mt-4 block text-xs text-muted">내용 미리보기</label>
         <textarea id="handoff-preview" readonly :value="handoff.preview.value.text"
           class="mt-2 h-[50dvh] w-full min-w-0 resize-y rounded-lg border border-line bg-black/20 p-3 font-mono text-xs leading-6 focus:outline-none focus:ring-2 focus:ring-accent/40" />
         <div class="mt-3 flex flex-wrap items-center gap-3">
           <button type="button" class="min-h-10 rounded-lg border border-accent/30 bg-accent/10 px-4 text-sm text-accent focus:ring-2 focus:ring-accent disabled:opacity-50"
-            :disabled="handoff.copyStatus.value === 'copying'" @click="copyHandoff">Copy prompt</button>
-          <p role="status" aria-live="polite" class="text-xs text-muted">{{ handoff.copyStatus.value === 'copied' ? 'Copied' : handoff.copyStatus.value === 'failed' ? 'Copy failed. Select the preview text and copy manually.' : handoff.copyStatus.value === 'copying' ? 'Copying...' : '' }}</p>
+            :disabled="handoff.copyStatus.value === 'copying'" @click="copyHandoff">복사</button>
+          <p role="status" aria-live="polite" class="text-xs text-muted">{{ handoff.copyStatus.value === 'copied' ? '복사됨' : handoff.copyStatus.value === 'failed' ? '복사하지 못했습니다. 미리보기 내용을 선택해 직접 복사하세요.' : handoff.copyStatus.value === 'copying' ? '복사 중...' : '' }}</p>
         </div>
       </template>
     </dialog>
