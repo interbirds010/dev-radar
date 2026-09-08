@@ -21,6 +21,13 @@ pnpm dev
 
 The dashboard is available at `http://localhost:3000` and the local agent listens at `http://127.0.0.1:47831`.
 
+On Windows, install the background service once to keep DevRadar running independently of a terminal and restart it after sign-in:
+
+```powershell
+pnpm service:install
+pnpm service:status
+```
+
 Run either service independently when needed:
 
 ```powershell

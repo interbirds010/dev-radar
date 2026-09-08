@@ -10,6 +10,10 @@
     "dev": "pnpm --parallel --filter @dev-radar/agent --filter @dev-radar/dashboard dev",
     "dev:dashboard": "pnpm --filter @dev-radar/dashboard dev",
     "dev:agent": "pnpm --filter @dev-radar/agent dev",
+    "service:install": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/devradar-service.ps1 install",
+    "service:start": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/devradar-service.ps1 start",
+    "service:stop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/devradar-service.ps1 stop",
+    "service:status": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/devradar-service.ps1 status",
     "build": "pnpm -r --if-present build",
     "test": "pnpm -r --if-present test",
     "typecheck": "pnpm -r --if-present typecheck"
