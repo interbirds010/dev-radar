@@ -23,3 +23,13 @@
 - Source code stays local.
 - Git, GitHub, Runtime 정보를 프로젝트 단위로 결합한다.
 - 개인 사용에서 검증한 뒤 팀과 SaaS로 확장한다.
+
+## Dashboard project overview
+
+- 전체 프로젝트 수, 실행 중인 프로젝트, 변경이 있는 프로젝트, 주의가 필요한 프로젝트, LISTEN port를 요약한다.
+- 이름, 경로, branch, remote URL로 프로젝트를 검색한다.
+- 실행 중, working tree 변경, 주의 필요 상태로 필터링한다.
+- conflict, Git/runtime 검사 실패, local tracking ref의 behind 상태를 주의 필요 신호로 취급한다.
+- 주의 필요도, 최근 commit, 이름 기준 정렬을 지원한다.
+- 마지막 갱신 시각과 각 inspector의 수집 시간을 표시한다.
+- 검색 결과 없음, agent 연결 끊김, 로딩, repository 없음 상태를 구분한다.

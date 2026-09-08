@@ -2,7 +2,7 @@
 
 DevRadar is a local-first control center for seeing the state of development projects and their Git, runtime, and GitHub activity in one place.
 
-Batch 1 adds bounded local Git repository discovery to the Nuxt dashboard and localhost-only Koa agent. Detailed Git inspection remains intentionally deferred.
+The current local dashboard combines bounded repository discovery, Git status, and Windows runtime and port inspection into a searchable project overview. The Koa agent remains localhost-only.
 
 ## Requirements
 

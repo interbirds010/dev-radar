@@ -1,6 +1,32 @@
 <script setup lang="ts">
+import {
+  needsAttention,
+  selectProjects,
+  summarizeProjects,
+  type ProjectFilter,
+  type ProjectSort,
+} from './utils/project-overview'
+
 const agent = useAgentStore()
 const projects = useProjectsStore()
+const searchQuery = ref('')
+const activeFilter = ref<ProjectFilter>('all')
+const sortBy = ref<ProjectSort>('attention')
+
+const allProjects = computed(() => projects.discovery?.projects ?? [])
+const overview = computed(() => summarizeProjects(allProjects.value))
+const visibleProjects = computed(() => selectProjects(allProjects.value, {
+  search: searchQuery.value,
+  filter: activeFilter.value,
+  sort: sortBy.value,
+}))
+const hasActiveView = computed(() => Boolean(searchQuery.value.trim()) || activeFilter.value !== 'all')
+const filterOptions = computed<Array<{ value: ProjectFilter, label: string, count: number }>>(() => [
+  { value: 'all', label: 'All', count: overview.value.total },
+  { value: 'running', label: 'Running', count: overview.value.running },
+  { value: 'changes', label: 'Changes', count: overview.value.changes },
+  { value: 'attention', label: 'Attention', count: overview.value.attention },
+])
 
 const statusLabel = computed(() => {
   if (agent.status === 'connected') return 'Connected'
@@ -77,6 +103,17 @@ function portUrl(
   return project.runtime.primaryUrl?.endsWith(`:${port}`) ? project.runtime.primaryUrl : null
 }
 
+function formatDuration(milliseconds: number): string {
+  return milliseconds < 1_000
+    ? `${Math.round(milliseconds)} ms`
+    : `${(milliseconds / 1_000).toFixed(1)} s`
+}
+
+function clearView(): void {
+  searchQuery.value = ''
+  activeFilter.value = 'all'
+}
+
 onMounted(() => agent.startPolling())
 onBeforeUnmount(() => agent.stopPolling())
 
@@ -92,7 +129,7 @@ watch(
 <template>
   <div class="min-h-screen">
     <header class="border-b border-line/80">
-      <div class="mx-auto flex h-16 max-w-6xl items-center justify-between px-5 sm:px-8">
+      <div class="mx-auto flex h-16 max-w-7xl items-center justify-between px-5 sm:px-8">
         <div class="flex items-center gap-3">
           <div class="grid h-8 w-8 place-items-center rounded-lg border border-accent/30 bg-accent/10" aria-hidden="true">
             <svg class="h-4 w-4 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -102,15 +139,45 @@ watch(
           </div>
           <span class="text-sm font-semibold tracking-wide text-ink">DevRadar</span>
         </div>
-        <span class="font-mono text-xs uppercase tracking-[0.16em] text-muted">Local only</span>
+        <div class="text-right">
+          <span class="block font-mono text-xs uppercase tracking-[0.16em] text-muted">Local only</span>
+          <time v-if="projects.lastUpdatedAt" class="mt-0.5 hidden text-xs text-slate-500 sm:block" :datetime="projects.lastUpdatedAt.toISOString()">
+            Updated {{ projects.lastUpdatedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }}
+          </time>
+        </div>
       </div>
     </header>
 
-    <main class="mx-auto max-w-6xl px-5 py-12 sm:px-8 sm:py-16">
-      <section class="mb-12 max-w-2xl">
+    <main class="mx-auto max-w-7xl px-5 py-10 sm:px-8 sm:py-14">
+      <section class="mb-8 max-w-2xl">
         <p class="mb-3 font-mono text-xs uppercase tracking-[0.2em] text-accent">Control center</p>
         <h1 class="text-3xl font-semibold tracking-[-0.035em] text-ink sm:text-4xl">Local development, in view.</h1>
         <p class="mt-4 max-w-xl text-base leading-7 text-muted">See the health of your local workspace from one quiet, focused dashboard.</p>
+      </section>
+
+      <section v-if="projects.discovery" class="mb-5 overflow-hidden rounded-2xl border border-line bg-panel/75" aria-label="Workspace overview">
+        <dl class="grid grid-cols-2 divide-x divide-y divide-line sm:grid-cols-5 sm:divide-y-0">
+          <div class="p-4 sm:p-5">
+            <dt class="text-xs text-muted">Projects</dt>
+            <dd class="mt-1 font-mono text-2xl font-medium text-ink">{{ overview.total }}</dd>
+          </div>
+          <div class="p-4 sm:p-5">
+            <dt class="text-xs text-muted">Running</dt>
+            <dd class="mt-1 font-mono text-2xl font-medium text-accent">{{ overview.running }}</dd>
+          </div>
+          <div class="p-4 sm:p-5">
+            <dt class="text-xs text-muted">With changes</dt>
+            <dd class="mt-1 font-mono text-2xl font-medium" :class="overview.changes ? 'text-amber-200' : 'text-ink'">{{ overview.changes }}</dd>
+          </div>
+          <div class="p-4 sm:p-5">
+            <dt class="text-xs text-muted">Needs attention</dt>
+            <dd class="mt-1 font-mono text-2xl font-medium" :class="overview.attention ? 'text-amber-200' : 'text-ink'">{{ overview.attention }}</dd>
+          </div>
+          <div class="col-span-2 p-4 sm:col-span-1 sm:p-5">
+            <dt class="text-xs text-muted">Listening ports</dt>
+            <dd class="mt-1 font-mono text-2xl font-medium text-ink">{{ overview.listeningPorts }}</dd>
+          </div>
+        </dl>
       </section>
 
       <div class="grid gap-5 lg:grid-cols-[0.72fr_1.28fr]">
@@ -163,7 +230,7 @@ watch(
               <h2 id="projects-heading" class="mt-2 text-lg font-medium text-ink">Projects</h2>
             </div>
             <span class="rounded-md border border-line bg-black/10 px-2.5 py-1 font-mono text-xs text-muted">
-              {{ projects.discovery?.projects.length ?? 0 }} found
+              {{ visibleProjects.length }} / {{ overview.total }} shown
             </span>
           </div>
 
@@ -192,6 +259,46 @@ watch(
             {{ projects.discovery.warnings.length }} {{ projects.discovery.warnings.length === 1 ? 'directory' : 'directories' }} could not be scanned.
           </div>
 
+          <div v-if="projects.discovery" class="mt-4 space-y-3 border-b border-line pb-4">
+            <label class="block">
+              <span class="sr-only">Search projects</span>
+              <input
+                v-model="searchQuery"
+                class="h-10 w-full rounded-lg border border-line bg-black/15 px-3.5 text-sm text-ink outline-none transition placeholder:text-slate-600 hover:border-slate-600 focus:border-accent/60 focus:ring-2 focus:ring-accent/20"
+                type="search"
+                placeholder="Search name, path, branch, or remote"
+              >
+            </label>
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div class="flex flex-wrap gap-2" aria-label="Filter projects">
+                <button
+                  v-for="option in filterOptions"
+                  :key="option.value"
+                  class="min-h-9 rounded-lg border px-3 text-xs font-medium transition active:translate-y-px focus:outline-none focus:ring-2 focus:ring-accent/30"
+                  :class="activeFilter === option.value
+                    ? 'border-accent/30 bg-accent/10 text-accent'
+                    : 'border-line bg-white/[0.025] text-muted hover:border-slate-500 hover:text-ink'"
+                  type="button"
+                  :aria-pressed="activeFilter === option.value"
+                  @click="activeFilter = option.value"
+                >
+                  {{ option.label }} <span class="ml-1 font-mono opacity-70">{{ option.count }}</span>
+                </button>
+              </div>
+              <label class="flex items-center gap-2 text-xs text-muted">
+                Sort
+                <select
+                  v-model="sortBy"
+                  class="h-9 rounded-lg border border-line bg-[#0d1218] px-2.5 text-xs text-ink outline-none focus:border-accent/60 focus:ring-2 focus:ring-accent/20"
+                >
+                  <option value="attention">Attention first</option>
+                  <option value="recent">Recent commit</option>
+                  <option value="name">Name</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
           <div v-if="projects.status === 'loading'" class="mt-6 space-y-3" aria-live="polite" aria-label="Loading projects">
             <div v-for="item in 3" :key="item" class="h-16 animate-pulse rounded-xl border border-line bg-white/[0.025]" />
           </div>
@@ -206,9 +313,9 @@ watch(
             </div>
           </div>
 
-          <ul v-else-if="projects.discovery?.projects.length" class="mt-4 space-y-3" aria-label="Discovered projects">
+          <ul v-else-if="visibleProjects.length" class="mt-4 space-y-3" aria-label="Discovered projects">
             <li
-              v-for="project in projects.discovery.projects"
+              v-for="project in visibleProjects"
               :key="project.id"
               class="rounded-xl border border-line bg-black/10 px-4 py-4"
             >
@@ -226,6 +333,12 @@ watch(
                 </div>
 
                 <div class="flex shrink-0 flex-wrap justify-end gap-2">
+                  <span
+                    v-if="needsAttention(project)"
+                    class="rounded-full border border-amber-300/20 bg-amber-300/[0.08] px-2.5 py-1 text-xs font-medium text-amber-200"
+                  >
+                    Attention
+                  </span>
                   <span
                     class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium"
                     :class="project.runtime.status === 'running'
@@ -340,10 +453,24 @@ watch(
                   <path d="M3.5 8.5h17" />
                 </svg>
               </div>
-              <p class="mt-4 text-sm font-medium text-ink">No projects discovered yet.</p>
-              <p class="mt-1 text-sm text-muted">No Git repositories were found under the scan root.</p>
+              <p class="mt-4 text-sm font-medium text-ink">{{ hasActiveView ? 'No matching projects.' : 'No projects discovered yet.' }}</p>
+              <p class="mt-1 text-sm text-muted">
+                {{ hasActiveView ? 'Try another search or clear the active filters.' : 'No Git repositories were found under the scan root.' }}
+              </p>
+              <button
+                v-if="hasActiveView"
+                class="mt-4 min-h-10 rounded-lg border border-line px-3.5 text-sm font-medium text-ink transition hover:border-slate-500 hover:bg-white/[0.04] active:translate-y-px focus:outline-none focus:ring-2 focus:ring-accent/30"
+                type="button"
+                @click="clearView"
+              >
+                Clear filters
+              </button>
             </div>
           </div>
+
+          <p v-if="projects.discovery" class="mt-4 text-right font-mono text-[11px] text-slate-600">
+            Discovery {{ formatDuration(projects.discovery.durationMs) }} · Git {{ formatDuration(projects.discovery.gitDurationMs) }} · Runtime {{ formatDuration(projects.discovery.runtimeDurationMs) }}
+          </p>
         </section>
       </div>
     </main>
