@@ -1,7 +1,8 @@
 import request from 'supertest'
 import { describe, expect, it } from 'vitest'
-import type { GitHubOverviewResponse, GitStatusSummary, ProjectDiscoveryResponse, RuntimeSummary } from '@dev-radar/shared'
+import type { GitHubOverviewResponse, GitStatusSummary, ProjectDiscoveryResponse, RuntimeSummary, WorkContext } from '@dev-radar/shared'
 import { createAgentApp } from './app.js'
+import { WorkContextStorageError, type WorkContextStorage } from './work-context-storage.js'
 
 const projectsResponse: ProjectDiscoveryResponse = {
   scanRoot: 'C:\\Users\\dev\\Documents',
@@ -60,6 +61,20 @@ const githubBatch: GitHubOverviewResponse = {
   }],
   durationMs: 2.1,
   cached: false,
+}
+
+function workContextStorage(initial: WorkContext | null = null): WorkContextStorage {
+  let current = initial
+  return {
+    getAll: async () => ({ schemaVersion: 1, contexts: current ? [current] : [] }),
+    get: async () => current,
+    save: async (projectId, input) => (current = {
+      projectId, ...input,
+      actions: input.actions.map(action => ({ ...action, createdAt: '2026-09-08T00:00:00.000Z', completedAt: action.completed ? '2026-09-08T01:00:00.000Z' : null })),
+      createdAt: '2026-09-08T00:00:00.000Z', updatedAt: '2026-09-08T01:00:00.000Z',
+    }),
+    delete: async () => { const existed = current !== null; current = null; return existed },
+  }
 }
 
 describe('DevRadar agent', () => {
@@ -167,6 +182,55 @@ describe('DevRadar agent', () => {
     const response = await request(createAgentApp().callback()).get('/git-status')
 
     expect(response.status).toBe(404)
+  })
+
+  it('reads, saves, updates action state and deletes Work Context by project ID', async () => {
+    const storage = workContextStorage()
+    const app = createAgentApp({ projectDiscovery: { getProjects: async () => projectsResponse }, workContexts: storage }).callback()
+    expect((await request(app).get('/work-contexts')).body).toEqual({ schemaVersion: 1, contexts: [] })
+    expect((await request(app).get('/work-contexts/repo_123')).body).toEqual({ context: null })
+    const saved = await request(app).put('/work-contexts/repo_123').send({
+      currentFocus: 'Focus', actions: [{ id: 'action-1', text: 'Next', completed: false }], blocker: null, notes: null,
+    })
+    expect(saved.status).toBe(200)
+    expect(saved.body.context.actions[0]).toMatchObject({ id: 'action-1', completed: false })
+    const completed = await request(app).put('/work-contexts/repo_123').send({
+      currentFocus: 'Focus', actions: [{ id: 'action-1', text: 'Edited', completed: true }], blocker: 'Blocked', notes: 'Note',
+    })
+    expect(completed.body.context.actions[0]).toMatchObject({ text: 'Edited', completed: true })
+    expect((await request(app).delete('/work-contexts/repo_123')).status).toBe(204)
+    expect((await request(app).get('/work-contexts/repo_123')).body).toEqual({ context: null })
+  })
+
+  it('keeps same-name projects separate and validates current discovery IDs', async () => {
+    const storage = workContextStorage()
+    const discovery = { ...projectsResponse, projects: [
+      projectsResponse.projects[0]!, { id: 'repo_456', name: 'DevRadar', path: 'C:\\Elsewhere\\DevRadar' },
+    ] }
+    const app = createAgentApp({ projectDiscovery: { getProjects: async () => discovery }, workContexts: storage }).callback()
+    expect((await request(app).put('/work-contexts/missing').send({ currentFocus: null, actions: [], blocker: null, notes: null })).status).toBe(404)
+    expect((await request(app).get('/work-contexts/repo_456')).status).toBe(200)
+  })
+
+  it('rejects invalid and unknown Work Context fields', async () => {
+    const app = createAgentApp({ projectDiscovery: { getProjects: async () => projectsResponse }, workContexts: workContextStorage() }).callback()
+    const unknown = await request(app).put('/work-contexts/repo_123').send({ currentFocus: null, actions: [], blocker: null, notes: null, token: 'nope' })
+    const malformed = await request(app).put('/work-contexts/repo_123').set('Content-Type', 'application/json').send('{broken')
+    expect(unknown.status).toBe(400)
+    expect(malformed.status).toBe(400)
+  })
+
+  it('returns a safe unavailable response without exposing storage paths', async () => {
+    const unavailable: WorkContextStorage = {
+      getAll: async () => { throw new WorkContextStorageError('corrupt') },
+      get: async () => { throw new WorkContextStorageError('unavailable') },
+      save: async () => { throw new WorkContextStorageError('unavailable') },
+      delete: async () => { throw new WorkContextStorageError('unavailable') },
+    }
+    const response = await request(createAgentApp({ projectDiscovery: { getProjects: async () => projectsResponse }, workContexts: unavailable }).callback()).get('/work-contexts')
+    expect(response.status).toBe(503)
+    expect(response.body).toEqual({ error: { code: 'storage_corrupt', message: 'Work Context storage is unavailable' } })
+    expect(JSON.stringify(response.body)).not.toContain('Users')
   })
 
   it('allows the dashboard origin without using a wildcard', async () => {

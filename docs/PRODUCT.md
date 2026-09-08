@@ -53,3 +53,7 @@
 ## Codex Handoff V1
 
 프로젝트 카드의 Codex Handoff는 현재 수집된 metadata로 한국어 prompt를 생성한다. 사용자가 preview를 확인한 뒤 직접 복사하며 자동 전송하지 않는다. 갱신 중에는 생성할 수 없고, 열린 preview는 생성 당시 내용으로 고정된다.
+
+## Local Project Work Context
+
+Dashboard는 자동 감지한 `DETECTED` 상태와 사용자가 작성한 `WORK CONTEXT`를 분리해 보여준다. Work Context는 현재 집중 작업, 다음 action, blocker, notes만 다루며 범용 task manager가 아니다. 데이터는 로컬에만 저장되고 외부로 동기화되지 않으며 Codex Handoff preview에 참고 데이터로 포함된다.

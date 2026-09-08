@@ -21,6 +21,7 @@ import {
   RUNTIME_PROCESS_TREE_MAX_DEPTH,
   RUNTIME_SNAPSHOT_CACHE_TTL_MS,
   isDashboardOriginAllowed,
+  WORK_CONTEXT_DATA_DIR,
 } from './config.js'
 import { createProjectDiscoveryService, type ProjectDiscoveryService } from './project-service.js'
 import { createGitAdapter } from './git-adapter.js'
@@ -32,6 +33,8 @@ import { createGitHubService, emptySummary, type GitHubService } from './github-
 import { evaluateProjectHealth } from './health-evaluator.js'
 import { createPowerShellRunner, createWindowsRuntimeAdapter } from './process-adapter.js'
 import { createRuntimeService, type RuntimeService } from './runtime-service.js'
+import { createWorkContextStorage, WorkContextStorageError, type WorkContextStorage } from './work-context-storage.js'
+import { parseWorkContextInput } from './work-context-validation.js'
 
 export interface AgentAppOptions {
   projectDiscovery?: ProjectDiscoveryService
@@ -39,6 +42,7 @@ export interface AgentAppOptions {
   github?: GitHubService
   runtime?: RuntimeService
   now?: () => Date
+  workContexts?: WorkContextStorage
 }
 
 export function createAgentApp(options: AgentAppOptions = {}): Koa {
@@ -66,17 +70,20 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
     maxTreeDepth: RUNTIME_PROCESS_TREE_MAX_DEPTH,
   })
   const now = options.now ?? (() => new Date())
+  const workContexts = options.workContexts ?? createWorkContextStorage({ dataDirectory: WORK_CONTEXT_DATA_DIR, now })
   app.use(
     cors({
       origin: (context) => {
         const origin = context.get('Origin')
         return isDashboardOriginAllowed(origin) ? origin : ''
       },
-      allowMethods: ['GET'],
+      allowMethods: ['GET', 'PUT', 'DELETE'],
+      allowHeaders: ['Content-Type'],
     }),
   )
 
   app.use(async (context) => {
+    try {
     if (context.method === 'GET' && context.path === '/health') {
       const health: AgentHealth = {
         ok: true,
@@ -160,9 +167,71 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
       return
     }
 
+    if (context.method === 'GET' && context.path === '/work-contexts') {
+      const discovery = await projectDiscovery.getProjects()
+      const projectIds = new Set(discovery.projects.map(project => project.id))
+      const response = await workContexts.getAll()
+      context.status = 200
+      context.body = { ...response, contexts: response.contexts.filter(item => projectIds.has(item.projectId)) }
+      return
+    }
+
+    const workContextMatch = context.path.match(/^\/work-contexts\/([^/]+)$/)
+    if (workContextMatch) {
+      const projectId = decodeURIComponent(workContextMatch[1]!)
+      const discovery = await projectDiscovery.getProjects()
+      if (!discovery.projects.some(project => project.id === projectId)) {
+        context.status = 404
+        context.body = { error: { code: 'project_not_found', message: 'Project not found' } }
+        return
+      }
+      if (context.method === 'GET') {
+        context.status = 200
+        context.body = { context: await workContexts.get(projectId) }
+        return
+      }
+      if (context.method === 'PUT') {
+        const input = parseWorkContextInput(await readJsonBody(context.req))
+        context.status = 200
+        context.body = { context: await workContexts.save(projectId, input) }
+        return
+      }
+      if (context.method === 'DELETE') {
+        await workContexts.delete(projectId)
+        context.status = 204
+        return
+      }
+    }
+
     context.status = 404
     context.body = { error: 'Not found' }
+    } catch (error) {
+      if ((error instanceof TypeError || error instanceof URIError) && context.path.startsWith('/work-contexts/')) {
+        context.status = 400
+        context.body = { error: { code: 'invalid_request', message: 'Invalid Work Context request' } }
+        return
+      }
+      if (error instanceof WorkContextStorageError) {
+        context.status = 503
+        context.body = { error: { code: `storage_${error.code}`, message: 'Work Context storage is unavailable' } }
+        return
+      }
+      throw error
+    }
   })
 
   return app
+}
+
+async function readJsonBody(request: Koa.Request['req']): Promise<unknown> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of request) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    size += buffer.length
+    if (size > 32_768) throw new TypeError('Request body too large')
+    chunks.push(buffer)
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown }
+  catch { throw new TypeError('Invalid JSON') }
 }

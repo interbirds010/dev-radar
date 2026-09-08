@@ -198,3 +198,42 @@ export interface ProjectOverviewResponse extends Omit<ProjectDiscoveryResponse, 
   portSnapshotDurationMs: number | null
   runtimeCached: boolean
 }
+
+export const WORK_CONTEXT_SCHEMA_VERSION = 1
+export const WORK_CONTEXT_LIMITS = {
+  currentFocus: 500,
+  actionText: 300,
+  blocker: 1_000,
+  notes: 4_000,
+  actions: 50,
+} as const
+
+export interface WorkContextAction {
+  id: string
+  text: string
+  completed: boolean
+  createdAt: string
+  completedAt: string | null
+}
+
+export interface WorkContext {
+  projectId: string
+  currentFocus: string | null
+  actions: WorkContextAction[]
+  blocker: string | null
+  notes: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface WorkContextSaveInput {
+  currentFocus: string | null
+  actions: Array<{ id: string, text: string, completed: boolean }>
+  blocker: string | null
+  notes: string | null
+}
+
+export interface WorkContextOverviewResponse {
+  schemaVersion: typeof WORK_CONTEXT_SCHEMA_VERSION
+  contexts: WorkContext[]
+}

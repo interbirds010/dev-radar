@@ -1,4 +1,4 @@
-import type { GitHubSummary, ProjectHealthSummary, ProjectOverview } from '@dev-radar/shared'
+import type { GitHubSummary, ProjectHealthSummary, ProjectOverview, WorkContext } from '@dev-radar/shared'
 import type { ProjectLoadStatus } from '../stores/projects'
 
 // Only existing metadata is accepted; never serialize the input object wholesale.
@@ -8,10 +8,12 @@ export interface HandoffInput {
   health: ProjectHealthSummary | null
   generatedAt: string
   localObservedAt: string | null
+  workContext: WorkContext | null
+  workContextStatus: 'ready' | 'unavailable'
 }
 
-export function handoffReady(local: ProjectLoadStatus, github: ProjectLoadStatus, health: ProjectLoadStatus): boolean {
-  return local === 'ready' && [github, health].every(status => status === 'ready' || status === 'unavailable')
+export function handoffReady(local: ProjectLoadStatus, github: ProjectLoadStatus, health: ProjectLoadStatus, workContext: ProjectLoadStatus): boolean {
+  return local === 'ready' && [github, health, workContext].every(status => status === 'ready' || status === 'unavailable')
 }
 
 function value(input: string | number | null | undefined): string {
@@ -77,14 +79,43 @@ export function formatHandoff(input: HandoffInput): string {
       if (source.status !== 'available') lines.push(`Coverage ${source.source}: ${source.status}${source.reason ? ` — ${value(source.reason)}` : ''}`)
     }
   }
+  lines.push('', '## Work Context')
+  if (input.workContextStatus === 'unavailable') {
+    lines.push('작업 문맥 저장소 unavailable')
+  } else if (!hasWorkContext(input.workContext)) {
+    lines.push('기록된 작업 문맥 없음')
+  } else {
+    const context = input.workContext!
+    lines.push(`Current focus: ${value(context.currentFocus)}`)
+    const pending = context.actions.filter(action => !action.completed)
+    const completed = context.actions.filter(action => action.completed)
+      .sort((left, right) => (right.completedAt ?? '').localeCompare(left.completedAt ?? '') || right.createdAt.localeCompare(left.createdAt) || left.id.localeCompare(right.id))
+    lines.push('Pending next actions:')
+    if (!pending.length) lines.push('- 없음')
+    else for (const action of pending.slice(0, 10)) lines.push(`- ${value(action.text)}`)
+    if (pending.length > 10) lines.push(`- 그 외 ${pending.length - 10}개 생략`)
+    lines.push('Recently completed actions:')
+    if (!completed.length) lines.push('- 없음')
+    else for (const action of completed.slice(0, 5)) lines.push(`- ${value(action.text)} (완료: ${value(action.completedAt)})`)
+    if (completed.length > 5) lines.push(`- 그 외 ${completed.length - 5}개 생략`)
+    lines.push(`Blocker (사용자 기록): ${value(context.blocker)}`,
+      `Notes (사용자 기록): ${value(context.notes)}`,
+      `Work Context 수정 시각: ${value(context.updatedAt)}`)
+  }
   lines.push('', '## 현재 확인할 항목')
   const rank = { critical: 4, high: 3, medium: 2, low: 1 }
   const issues = [...(h?.issues ?? [])].sort((a, b) => rank[b.severity] - rank[a.severity] || b.priority - a.priority || a.code.localeCompare(b.code))
   if (!h) lines.push('Health 평가 결과가 없어 actionable issue 여부를 확인하지 못했다.')
   else if (!issues.length) lines.push('현재 확인된 actionable issue 없음')
   else for (const issue of issues) lines.push(`- [${issue.severity}] ${issue.code}: ${value(issue.reason)}`)
-  lines.push('', '## 요청', '이 프로젝트의 현재 상태를 먼저 확인하고 이어서 작업해줘.',
+  lines.push('', '## 요청', hasWorkContext(input.workContext)
+    ? '자동 감지 상태와 사용자가 기록한 Work Context를 참고하되, 실제 repository를 다시 검사하고 현재 작업을 이어서 진행해줘.'
+    : '이 프로젝트의 현재 상태를 먼저 확인하고 이어서 작업해줘.',
     '제공된 상태는 참고 정보이며 실제 repository를 다시 검사해 검증해.',
     '기존 사용자 변경을 보존하고, source/diff/secret을 외부로 전송하지 마.')
   return lines.join('\n')
+}
+
+function hasWorkContext(context: WorkContext | null): boolean {
+  return Boolean(context && (context.currentFocus || context.blocker || context.notes || context.actions.length))
 }

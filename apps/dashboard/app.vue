@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import type { GitHubSummary, ProjectHealthSummary } from '@dev-radar/shared'
+import { WORK_CONTEXT_LIMITS, type GitHubSummary, type ProjectHealthSummary, type WorkContext } from '@dev-radar/shared'
 import { handoffReady } from './utils/handoff'
 import { useHandoff } from './composables/useHandoff'
+import { useWorkContextEditor } from './composables/useWorkContextEditor'
 import {
   githubUnavailableMessage,
   selectProjects,
@@ -13,18 +14,23 @@ import {
 
 const agent = useAgentStore()
 const projects = useProjectsStore()
+const workContexts = useWorkContextsStore()
 const searchQuery = ref('')
 const activeFilter = ref<ProjectFilter>('all')
 const sortBy = ref<ProjectSort>('health')
 const handoff = useHandoff()
 const handoffDialog = ref<HTMLDialogElement | null>(null)
-const canHandoff = computed(() => handoffReady(projects.status, projects.githubStatus, projects.healthStatus))
+const workContextDialog = ref<HTMLDialogElement | null>(null)
+const editor = useWorkContextEditor()
+const canHandoff = computed(() => handoffReady(projects.status, projects.githubStatus, projects.healthStatus, workContexts.status))
 
 async function openHandoff(repositoryId: string): Promise<void> {
   if (!canHandoff.value) return
   const project = allProjects.value.find(project => project.id === repositoryId)
   if (!project) return
   handoff.open({ project, github: githubFor(repositoryId) ?? null, health: healthFor(repositoryId) ?? null,
+    workContext: workContextFor(repositoryId) ?? null,
+    workContextStatus: workContexts.status === 'ready' ? 'ready' : 'unavailable',
     generatedAt: new Date().toISOString(), localObservedAt: projects.lastUpdatedAt?.toISOString() ?? null })
   await nextTick()
   if (handoff.preview.value) handoffDialog.value?.showModal()
@@ -46,6 +52,9 @@ const githubByRepositoryId = computed(() => new Map(
 const healthByRepositoryId = computed(() => new Map(
   (projects.healthOverview?.projects ?? []).map((summary) => [summary.repositoryId, summary]),
 ))
+const workContextByRepositoryId = computed(() => new Map(workContexts.contexts.map(context => [context.projectId, context])))
+const workContextFormValid = computed(() => editor.draft.value.actions.length <= WORK_CONTEXT_LIMITS.actions
+  && editor.draft.value.actions.every(action => action.text.trim().length > 0 && action.text.trim().length <= WORK_CONTEXT_LIMITS.actionText))
 const overview = computed(() => summarizeProjects(allProjects.value, healthByRepositoryId.value))
 const githubMetrics = computed(() => summarizeGitHub(projects.githubOverview?.projects ?? []))
 const visibleProjects = computed(() => selectProjects(allProjects.value, {
@@ -162,6 +171,71 @@ function healthFor(repositoryId: string): ProjectHealthSummary | undefined {
   return healthByRepositoryId.value.get(repositoryId)
 }
 
+function workContextFor(repositoryId: string): WorkContext | undefined {
+  return workContextByRepositoryId.value.get(repositoryId)
+}
+
+function pendingActions(context: WorkContext | undefined) {
+  return context?.actions.filter(action => !action.completed) ?? []
+}
+
+function completedActions(context: WorkContext | undefined) {
+  return context?.actions.filter(action => action.completed)
+    .sort((left, right) => (right.completedAt ?? '').localeCompare(left.completedAt ?? '') || right.createdAt.localeCompare(left.createdAt)) ?? []
+}
+
+function hasWorkContext(context: WorkContext | undefined): boolean {
+  return Boolean(context && (context.currentFocus || context.blocker || context.notes || context.actions.length))
+}
+
+async function openWorkContext(projectId: string): Promise<void> {
+  const project = allProjects.value.find(item => item.id === projectId)
+  if (!project) return
+  editor.open(project, workContextFor(projectId) ?? null)
+  await nextTick()
+  workContextDialog.value?.showModal()
+}
+
+function requestCloseWorkContext(): void {
+  if (editor.isDirty.value && !window.confirm('Discard unsaved Work Context changes?')) return
+  workContextDialog.value?.close()
+  editor.close()
+}
+
+async function saveWorkContext(): Promise<void> {
+  if (!editor.project.value || !workContextFormValid.value) return
+  const projectId = editor.project.value.id
+  const input = {
+    currentFocus: editor.draft.value.currentFocus,
+    actions: editor.draft.value.actions.map(action => ({ ...action })),
+    blocker: editor.draft.value.blocker,
+    notes: editor.draft.value.notes,
+  }
+  const submittedDraft = JSON.stringify(input)
+  editor.saveStatus.value = 'saving'
+  try {
+    const saved = await workContexts.save(projectId, input)
+    if (editor.project.value?.id === projectId && JSON.stringify(editor.draft.value) === submittedDraft) editor.saved(saved)
+  } catch {
+    if (editor.project.value?.id === projectId) editor.saveStatus.value = 'failed'
+  }
+}
+
+async function clearWorkContext(): Promise<void> {
+  if (!editor.project.value || !window.confirm('Clear this project Work Context?')) return
+  editor.saveStatus.value = 'saving'
+  try {
+    await workContexts.remove(editor.project.value.id)
+    workContextDialog.value?.close()
+    editor.close()
+  } catch { editor.saveStatus.value = 'failed' }
+}
+
+function refreshAll(): void {
+  void projects.loadProjects(true)
+  void workContexts.load()
+}
+
 function healthTone(health: ProjectHealthSummary | undefined): string {
   if (health?.status === 'healthy') return 'border-accent/20 bg-accent/[0.07] text-accent'
   if (health?.status === 'attention') return 'border-amber-300/20 bg-amber-300/[0.08] text-amber-200'
@@ -206,8 +280,14 @@ onBeforeUnmount(() => agent.stopPolling())
 watch(
   () => agent.status,
   (status, previousStatus) => {
-    if (status === 'connected' && previousStatus !== 'connected') void projects.loadProjects()
-    if (status === 'disconnected') projects.markUnavailable()
+    if (status === 'connected' && previousStatus !== 'connected') {
+      void projects.loadProjects()
+      void workContexts.load()
+    }
+    if (status === 'disconnected') {
+      projects.markUnavailable()
+      workContexts.markUnavailable()
+    }
   },
 )
 </script>
@@ -343,7 +423,7 @@ watch(
               class="shrink-0 rounded-lg border border-line px-3 py-2 text-sm font-medium text-ink transition hover:border-slate-500 hover:bg-white/[0.04] focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:cursor-wait disabled:opacity-50"
               type="button"
               :disabled="projects.status === 'loading'"
-              @click="projects.loadProjects(true)"
+              @click="refreshAll"
             >
               Refresh
             </button>
@@ -459,7 +539,8 @@ watch(
                 </div>
               </div>
 
-              <section class="mt-4 border-t border-line/80 pt-3" :aria-label="`${project.name} health`">
+              <p class="mt-4 border-t border-line/80 pt-3 font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-slate-500">Detected</p>
+              <section class="mt-2" :aria-label="`${project.name} health`">
                 <div class="flex flex-wrap items-center gap-2">
                   <p class="mr-auto font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-slate-500">Health</p>
                   <span
@@ -633,6 +714,40 @@ watch(
                 </p>
               </section>
 
+              <section class="mt-4 border-t border-line/80 pt-3" :aria-label="`${project.name} Work Context`">
+                <div class="flex items-center justify-between gap-3">
+                  <p class="font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-slate-500">Work Context</p>
+                  <button type="button" class="min-h-9 rounded-lg border border-line px-3 text-xs text-ink hover:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/40"
+                    :aria-label="`Edit Work Context for ${project.name}`" @click="openWorkContext(project.id)">Edit</button>
+                </div>
+                <template v-if="hasWorkContext(workContextFor(project.id))">
+                  <p v-if="workContextFor(project.id)?.currentFocus" class="mt-2 max-h-10 overflow-hidden break-words text-sm leading-5 text-ink">
+                    {{ workContextFor(project.id)?.currentFocus }}
+                  </p>
+                  <ul v-if="pendingActions(workContextFor(project.id)).length" class="mt-2 space-y-1">
+                    <li v-for="action in pendingActions(workContextFor(project.id)).slice(0, 2)" :key="action.id" class="flex min-w-0 gap-2 text-xs text-muted">
+                      <span aria-hidden="true">○</span><span class="truncate" :title="action.text">{{ action.text }}</span>
+                    </li>
+                  </ul>
+                  <p v-if="pendingActions(workContextFor(project.id)).length" class="mt-1 text-xs text-slate-500">
+                    {{ pendingActions(workContextFor(project.id)).length }} pending · {{ completedActions(workContextFor(project.id)).length }} completed
+                  </p>
+                  <p v-if="workContextFor(project.id)?.blocker" class="mt-2 break-words rounded-lg border border-amber-300/20 bg-amber-300/[0.06] px-3 py-2 text-xs text-amber-200">
+                    <span class="font-medium">User blocker:</span> {{ workContextFor(project.id)?.blocker }}
+                  </p>
+                  <time class="mt-2 block text-[11px] text-slate-500" :datetime="workContextFor(project.id)?.updatedAt">
+                    Updated {{ relativeCommitTime(workContextFor(project.id)!.updatedAt) }}
+                  </time>
+                </template>
+                <p v-else class="mt-2 text-xs text-muted">
+                  {{ workContexts.status === 'loading' || workContexts.status === 'idle'
+                    ? 'Loading Work Context...'
+                    : workContexts.status === 'unavailable'
+                      ? 'Work Context is unavailable. Detected status is unaffected.'
+                      : 'No work context recorded.' }}
+                </p>
+              </section>
+
               <p class="mt-3 truncate border-t border-line/60 pt-3 font-mono text-xs text-muted" :title="project.path">
                 {{ project.path }}
               </p>
@@ -675,6 +790,62 @@ watch(
         </section>
       </div>
     </main>
+    <dialog ref="workContextDialog" aria-labelledby="work-context-title" aria-describedby="work-context-description"
+      class="m-auto max-h-[92dvh] w-[calc(100%_-_2rem)] max-w-3xl overflow-y-auto rounded-xl border border-line bg-[#0d1218] p-5 text-ink shadow-panel backdrop:bg-black/70"
+      @cancel.prevent="requestCloseWorkContext">
+      <form v-if="editor.project.value" @submit.prevent="saveWorkContext">
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-accent">User-written · local only</p>
+            <h2 id="work-context-title" class="mt-1 break-words text-lg font-semibold">Work Context · {{ editor.project.value.name }}</h2>
+          </div>
+          <button autofocus type="button" class="min-h-10 shrink-0 rounded-lg border border-line px-3 text-sm focus:ring-2 focus:ring-accent" @click="requestCloseWorkContext">Close</button>
+        </div>
+        <p id="work-context-description" class="mt-2 text-xs text-muted">Record only the context needed to continue your work. It stays on this device.</p>
+
+        <label for="current-focus" class="mt-5 block text-xs font-medium text-ink">Current focus</label>
+        <textarea id="current-focus" v-model="editor.draft.value.currentFocus" :maxlength="WORK_CONTEXT_LIMITS.currentFocus" rows="2"
+          placeholder="What are you building or changing?" class="mt-2 w-full resize-y rounded-lg border border-line bg-black/20 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-accent/40" />
+
+        <fieldset class="mt-5">
+          <div class="flex items-center justify-between gap-3">
+            <legend class="text-xs font-medium text-ink">Next actions</legend>
+            <button type="button" class="min-h-9 rounded-lg border border-line px-3 text-xs text-ink focus:ring-2 focus:ring-accent"
+              :disabled="editor.draft.value.actions.length >= WORK_CONTEXT_LIMITS.actions" @click="editor.addAction">Add action</button>
+          </div>
+          <p v-if="!editor.draft.value.actions.length" class="mt-2 rounded-lg border border-dashed border-line px-3 py-4 text-xs text-muted">Add the next concrete step. Completed actions remain as recent history.</p>
+          <div v-else class="mt-2 space-y-2">
+            <div v-for="action in editor.draft.value.actions" :key="action.id" class="flex items-start gap-2 rounded-lg border border-line/80 p-2">
+              <input v-model="action.completed" type="checkbox" class="mt-3 h-4 w-4 accent-emerald-400" :aria-label="`Mark action ${action.text || 'untitled'} complete`">
+              <input v-model="action.text" :maxlength="WORK_CONTEXT_LIMITS.actionText" required class="min-h-10 min-w-0 flex-1 rounded-md border border-line bg-black/20 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-accent/40"
+                :class="action.completed ? 'text-muted line-through' : 'text-ink'" aria-label="Action text" placeholder="Next action">
+              <button type="button" class="min-h-10 shrink-0 rounded-md px-2 text-xs text-muted hover:text-rose-300 focus:ring-2 focus:ring-accent" :aria-label="`Delete action ${action.text || 'untitled'}`" @click="editor.removeAction(action.id)">Delete</button>
+            </div>
+          </div>
+          <p v-if="editor.draft.value.actions.filter(action => action.completed).length" class="mt-2 text-xs text-muted">
+            {{ editor.draft.value.actions.filter(action => action.completed).length }} completed action(s) retained.
+          </p>
+        </fieldset>
+
+        <label for="work-blocker" class="mt-5 block text-xs font-medium text-ink">Blocker <span class="font-normal text-muted">· user-written, not Health</span></label>
+        <textarea id="work-blocker" v-model="editor.draft.value.blocker" :maxlength="WORK_CONTEXT_LIMITS.blocker" rows="2"
+          placeholder="What is blocking progress?" class="mt-2 w-full resize-y rounded-lg border border-line bg-black/20 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-accent/40" />
+
+        <label for="work-notes" class="mt-5 block text-xs font-medium text-ink">Notes</label>
+        <textarea id="work-notes" v-model="editor.draft.value.notes" :maxlength="WORK_CONTEXT_LIMITS.notes" rows="5"
+          placeholder="Decisions, cautions, or state to remember next time." class="mt-2 w-full resize-y rounded-lg border border-line bg-black/20 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-accent/40" />
+
+        <div class="mt-5 flex flex-wrap items-center gap-3 border-t border-line pt-4">
+          <button type="submit" class="min-h-10 rounded-lg border border-accent/30 bg-accent/10 px-4 text-sm text-accent focus:ring-2 focus:ring-accent disabled:opacity-50"
+            :disabled="editor.saveStatus.value === 'saving' || !workContextFormValid">{{ editor.saveStatus.value === 'saving' ? 'Saving...' : 'Save Work Context' }}</button>
+          <button type="button" class="min-h-10 rounded-lg border border-line px-4 text-sm text-ink focus:ring-2 focus:ring-accent" @click="requestCloseWorkContext">Cancel</button>
+          <button v-if="workContextFor(editor.project.value.id)" type="button" class="min-h-10 rounded-lg px-3 text-xs text-muted hover:text-rose-300 focus:ring-2 focus:ring-accent" @click="clearWorkContext">Clear context</button>
+          <p role="status" aria-live="polite" class="text-xs text-muted">
+            {{ editor.saveStatus.value === 'saved' ? 'Saved locally' : editor.saveStatus.value === 'failed' ? 'Save failed. Your draft is still here.' : editor.isDirty.value ? 'Unsaved changes' : '' }}
+          </p>
+        </div>
+      </form>
+    </dialog>
     <dialog ref="handoffDialog" aria-labelledby="handoff-title" aria-describedby="handoff-description"
       class="m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-3xl overflow-y-auto rounded-xl border border-line bg-[#0d1218] p-5 text-ink shadow-panel backdrop:bg-black/70"
       @cancel.prevent="closeHandoff">

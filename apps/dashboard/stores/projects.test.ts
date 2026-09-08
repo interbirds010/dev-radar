@@ -68,7 +68,7 @@ describe('projects store sequencing', () => {
       healthStatus: { value: ProjectLoadStatus }
       loadProjects: (force?: boolean) => Promise<void>
     }
-    const canHandoff = () => handoffReady(store.status.value, store.githubStatus.value, store.healthStatus.value)
+    const canHandoff = () => handoffReady(store.status.value, store.githubStatus.value, store.healthStatus.value, 'ready')
 
     const firstLoad = store.loadProjects(true)
     expect(canHandoff()).toBe(false)

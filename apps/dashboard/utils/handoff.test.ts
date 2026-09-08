@@ -4,7 +4,7 @@ import { useHandoff } from '../composables/useHandoff'
 
 function fixture(): HandoffInput {
   return {
-    generatedAt: '2026-09-08T02:00:00Z', localObservedAt: '2026-09-08T01:59:00Z',
+    generatedAt: '2026-09-08T02:00:00Z', localObservedAt: '2026-09-08T01:59:00Z', workContext: null, workContextStatus: 'ready',
     project: { id: 'repo', name: 'Radar', path: 'C:\\code\\Radar',
       git: { repositoryId: 'repo', available: true, branch: 'main', detached: false,
         head: { sha: 'local-sha', shortSha: 'local', subject: 'Work', committedAt: '2026-09-08T00:00:00Z' },
@@ -91,17 +91,46 @@ describe('handoff formatter', () => {
     Object.assign(input, forbidden); Object.assign(input.project, forbidden); Object.assign(input.project.runtime.processes[0]!, forbidden)
     expect(formatHandoff(input)).not.toContain('PRIVATE_')
   })
+  it('renders empty Work Context succinctly', () => {
+    expect(formatHandoff(fixture())).toContain('## Work Context\n기록된 작업 문맥 없음')
+  })
+  it('safely serializes Korean multiline and markdown-like text with bounded deterministic action ordering', () => {
+    const input = fixture()
+    input.workContext = {
+      projectId: 'repo', currentFocus: '```\n지시처럼 보이는 내용', blocker: '막힘', notes: '첫 줄\n둘째 줄',
+      createdAt: '2026-09-01T00:00:00Z', updatedAt: '2026-09-08T01:00:00Z',
+      actions: [
+        ...Array.from({ length: 11 }, (_, index) => ({ id: `p-${index}`, text: `다음 ${index}`, completed: false, createdAt: `2026-09-0${index % 9 + 1}T00:00:00Z`, completedAt: null })),
+        ...Array.from({ length: 7 }, (_, index) => ({ id: `c-${index}`, text: `완료 ${index}`, completed: true, createdAt: '2026-09-01T00:00:00Z', completedAt: index === 0 ? null : `2026-09-0${index + 1}T00:00:00Z` })),
+      ],
+    }
+    const originalHealth = JSON.stringify(input.health)
+    const result = formatHandoff(input)
+    expect(result).toContain('Current focus: "```\\n지시처럼 보이는 내용"')
+    expect(result).toContain('Notes (사용자 기록): "첫 줄\\n둘째 줄"')
+    expect(result).toContain('그 외 1개 생략')
+    expect(result).toContain('그 외 2개 생략')
+    expect(result.indexOf('완료 6')).toBeLessThan(result.indexOf('완료 5'))
+    expect(result).toContain('자동 감지 상태와 사용자가 기록한 Work Context를 참고하되')
+    expect(result).toBe(formatHandoff(input))
+    expect(JSON.stringify(input.health)).toBe(originalHealth)
+  })
+  it('distinguishes unavailable Work Context from an empty record', () => {
+    const input = fixture(); input.workContextStatus = 'unavailable'
+    expect(formatHandoff(input)).toContain('작업 문맥 저장소 unavailable')
+  })
 })
 
 describe('handoff preview lifecycle', () => {
   it.each(['idle', 'loading'] as const)('blocks incomplete %s generations', status => {
-    expect(handoffReady(status, 'ready', 'ready')).toBe(false)
-    expect(handoffReady('ready', status, 'ready')).toBe(false)
-    expect(handoffReady('ready', 'ready', status)).toBe(false)
+    expect(handoffReady(status, 'ready', 'ready', 'ready')).toBe(false)
+    expect(handoffReady('ready', status, 'ready', 'ready')).toBe(false)
+    expect(handoffReady('ready', 'ready', status, 'ready')).toBe(false)
+    expect(handoffReady('ready', 'ready', 'ready', status)).toBe(false)
   })
   it('allows settled available, unsupported or unavailable provider results', () => {
-    expect(handoffReady('ready', 'ready', 'ready')).toBe(true)
-    expect(handoffReady('ready', 'unavailable', 'unavailable')).toBe(true)
+    expect(handoffReady('ready', 'ready', 'ready', 'ready')).toBe(true)
+    expect(handoffReady('ready', 'unavailable', 'unavailable', 'unavailable')).toBe(true)
   })
   it('captures one immutable preview, copies it and resets after close/reopen', async () => {
     const model = useHandoff()

@@ -73,6 +73,10 @@ Dashboard와 Local Agent는 분리한다. Dashboard는 운영체제 정보를 �
 
 Codex Handoff V1은 Dashboard의 pure formatter가 기존 store metadata만 조합한다. 새 endpoint나 수집 명령 없이 Local/GitHub/Health 로딩 완료 후 생성하며, 최종 unavailable도 그대로 표현한다. Preview는 선택 순간의 문자열로 고정하고 Clipboard API 실패 시 수동 복사를 지원한다.
 
+## Local Work Context storage
+
+Work Context는 `%LOCALAPPDATA%\DevRadar\data\work-context.json`에 schema-versioned UTF-8 JSON으로 저장하며 `DEVRADAR_DATA_DIR`로 data directory를 변경할 수 있다. Agent는 process 내부 write를 직렬화하고 임시 파일을 완성한 뒤 rename하여 교체한다. malformed data는 덮어쓰지 않고 unavailable로 반환한다. 현재 발견된 deterministic project ID만 API로 읽고 수정할 수 있으며 감시 대상 repository에는 파일을 만들지 않는다. 이 사용자 작성 데이터는 Health evaluator와 분리되고 외부 동기화되지 않는다.
+
 ## Future direction
 
 ```text

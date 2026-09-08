@@ -18,6 +18,10 @@ export const RUNTIME_PROCESS_TREE_MAX_DEPTH = 8
 export const DISCOVERY_SCAN_ROOT = resolve(
   process.env.DEVRADAR_SCAN_ROOT?.trim() || join(homedir(), 'Documents'),
 )
+export const WORK_CONTEXT_DATA_DIR = resolve(
+  process.env.DEVRADAR_DATA_DIR?.trim()
+    || join(process.env.LOCALAPPDATA?.trim() || join(homedir(), 'AppData', 'Local'), 'DevRadar', 'data'),
+)
 
 const loopbackOriginPattern = /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/
 
