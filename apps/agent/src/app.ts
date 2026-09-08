@@ -1,6 +1,11 @@
 import cors from '@koa/cors'
 import Koa from 'koa'
-import type { AgentHealth, GitHubOverviewResponse, ProjectOverviewResponse } from '@dev-radar/shared'
+import type {
+  AgentHealth,
+  GitHubOverviewResponse,
+  ProjectHealthOverviewResponse,
+  ProjectOverviewResponse,
+} from '@dev-radar/shared'
 import {
   AGENT_VERSION,
   DISCOVERY_CACHE_TTL_MS,
@@ -23,7 +28,8 @@ import { createGitInspector } from './git-inspector.js'
 import { createGitStatusService, type GitStatusService } from './git-service.js'
 import { createGitHubAdapter } from './github-adapter.js'
 import { createGitHubProvider } from './github-provider.js'
-import { createGitHubService, type GitHubService } from './github-service.js'
+import { createGitHubService, emptySummary, type GitHubService } from './github-service.js'
+import { evaluateProjectHealth } from './health-evaluator.js'
 import { createPowerShellRunner, createWindowsRuntimeAdapter } from './process-adapter.js'
 import { createRuntimeService, type RuntimeService } from './runtime-service.js'
 
@@ -32,6 +38,7 @@ export interface AgentAppOptions {
   gitStatus?: GitStatusService
   github?: GitHubService
   runtime?: RuntimeService
+  now?: () => Date
 }
 
 export function createAgentApp(options: AgentAppOptions = {}): Koa {
@@ -58,6 +65,7 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
     cacheTtlMs: RUNTIME_SNAPSHOT_CACHE_TTL_MS,
     maxTreeDepth: RUNTIME_PROCESS_TREE_MAX_DEPTH,
   })
+  const now = options.now ?? (() => new Date())
   app.use(
     cors({
       origin: (context) => {
@@ -121,6 +129,32 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
         inspection.statuses,
         { force: context.query.refresh === '1' },
       )
+      context.status = 200
+      context.body = response
+      return
+    }
+
+    if (context.method === 'GET' && context.path === '/project-health') {
+      const startedAt = performance.now()
+      const discovery = await projectDiscovery.getProjects()
+      const [inspection, runtimeInspection] = await Promise.all([
+        gitStatus.inspectProjects(discovery.projects),
+        runtime.inspectProjects(discovery.projects),
+      ])
+      const githubInspection = await github.inspectProjects(discovery.projects, inspection.statuses)
+      const gitByRepositoryId = new Map(inspection.statuses.map((status) => [status.repositoryId, status]))
+      const runtimeByRepositoryId = new Map(runtimeInspection.statuses.map((status) => [status.repositoryId, status]))
+      const githubByRepositoryId = new Map(githubInspection.projects.map((summary) => [summary.repositoryId, summary]))
+      const evaluatedAt = now()
+      const response: ProjectHealthOverviewResponse = {
+        projects: discovery.projects.map((project) => evaluateProjectHealth({
+          ...project,
+          git: gitByRepositoryId.get(project.id)!,
+          runtime: runtimeByRepositoryId.get(project.id)!,
+        }, githubByRepositoryId.get(project.id) ?? emptySummary(project.id, 'unsupported'), { evaluatedAt })),
+        evaluatedAt: evaluatedAt.toISOString(),
+        durationMs: Math.max(0, Math.round((performance.now() - startedAt) * 10) / 10),
+      }
       context.status = 200
       context.body = response
       return

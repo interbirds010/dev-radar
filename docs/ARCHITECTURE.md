@@ -50,6 +50,15 @@ Dashboard와 Local Agent는 분리한다. Dashboard는 운영체제 정보를 �
 - `/projects`의 local Git/runtime 결과와 `/github-overview`의 remote 결과는 분리되어 있다. local tracking ahead/behind는 저장된 tracking ref 기준이고 GitHub SHA는 조회 시점의 remote default branch HEAD다.
 - SHA가 다르더라도 commit graph를 가져오지 않으므로 behind로 단정하지 않고 remote가 다르다는 사실만 표시한다. 자동 fetch는 수행하지 않는다.
 
+## Explainable project health
+
+- `/project-health`는 기존 Local Git, Runtime, GitHub 결과를 읽어 프로젝트별 `healthy`, `attention`, `unknown` 상태와 설명 가능한 issue 목록을 만든다.
+- health evaluator는 임의 점수 대신 고정된 severity와 priority 규칙을 사용한다. conflict, failing CI, review request, local tracking behind, inspector unavailable, dirty working tree만 actionable issue로 취급한다.
+- issue가 있으면 불완전한 provider coverage보다 우선해 `attention`으로 표시한다. issue가 없고 GitHub repository의 remote coverage가 unavailable, stale, partial이면 `unknown`으로 표시한다.
+- GitHub를 지원하지 않는 local repository는 GitHub coverage를 `unsupported`로 기록하고 Local Git/Runtime만으로 평가한다.
+- stale 기준은 GitHub metadata 수집 시각에서 120초다. 숫자 confidence, history, anomaly model은 사용하지 않는다.
+- Dashboard는 `/projects`를 먼저 렌더링하고 `/github-overview` 다음에 `/project-health`를 요청한다. health endpoint는 기존 inspector/provider cache를 재사용하며 force refresh나 GitHub write/fetch를 수행하지 않는다.
+
 ## Windows runtime inspector boundary
 
 - Local Agent의 OS adapter가 전체 process snapshot 1회와 TCP LISTEN snapshot 1회를 수집한다.

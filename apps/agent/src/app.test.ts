@@ -141,6 +141,28 @@ describe('DevRadar agent', () => {
     expect(githubForceValue).toBe(true)
   })
 
+  it('returns explainable project health from cached local and remote sources', async () => {
+    const response = await request(createAgentApp({
+      projectDiscovery: { getProjects: async () => projectsResponse },
+      gitStatus: {
+        inspectProjects: async () => ({ statuses: [gitStatus], durationMs: 1, cached: true }),
+      },
+      github: { inspectProjects: async () => githubBatch },
+      runtime: { inspectProjects: async () => runtimeBatch },
+      now: () => new Date('2026-09-08T12:00:00Z'),
+    }).callback()).get('/project-health')
+
+    expect(response.status).toBe(200)
+    expect(response.body.evaluatedAt).toBe('2026-09-08T12:00:00.000Z')
+    expect(response.body.projects).toEqual([expect.objectContaining({
+      repositoryId: 'repo_123',
+      projectName: 'DevRadar',
+      status: 'healthy',
+      issues: [],
+      primaryReason: 'No actionable issues detected.',
+    })])
+  })
+
   it('does not expose unknown routes', async () => {
     const response = await request(createAgentApp().callback()).get('/git-status')
 

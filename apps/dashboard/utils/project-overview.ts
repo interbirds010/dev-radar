@@ -1,7 +1,12 @@
-import type { GitHubAvailability, GitHubSummary, ProjectOverview } from '@dev-radar/shared'
+import type {
+  GitHubAvailability,
+  GitHubSummary,
+  ProjectHealthSummary,
+  ProjectOverview,
+} from '@dev-radar/shared'
 
-export type ProjectFilter = 'all' | 'running' | 'changes' | 'attention' | 'review' | 'ci-failing'
-export type ProjectSort = 'attention' | 'name' | 'recent'
+export type ProjectFilter = 'all' | 'healthy' | 'attention' | 'unknown' | 'running' | 'changes'
+export type ProjectSort = 'health' | 'name' | 'recent'
 
 export interface OverviewMetrics {
   total: number
@@ -16,6 +21,7 @@ export interface ProjectOverviewQuery {
   filter?: ProjectFilter
   sort?: ProjectSort
   github?: ReadonlyMap<string, GitHubSummary>
+  health?: ReadonlyMap<string, ProjectHealthSummary>
 }
 
 export interface GitHubMetrics {
@@ -25,12 +31,15 @@ export interface GitHubMetrics {
   failingCi: number
 }
 
-export function summarizeProjects(projects: ProjectOverview[]): OverviewMetrics {
+export function summarizeProjects(
+  projects: ProjectOverview[],
+  health: ReadonlyMap<string, ProjectHealthSummary> = new Map(),
+): OverviewMetrics {
   return projects.reduce<OverviewMetrics>((summary, project) => {
     summary.total += 1
     summary.running += project.runtime.status === 'running' ? 1 : 0
     summary.changes += hasWorkingTreeChanges(project) ? 1 : 0
-    summary.attention += needsAttention(project) ? 1 : 0
+    summary.attention += health.get(project.id)?.status === 'attention' ? 1 : 0
     summary.listeningPorts += project.runtime.ports.length
     return summary
   }, { total: 0, running: 0, changes: 0, attention: 0, listeningPorts: 0 })
@@ -60,27 +69,18 @@ export function selectProjects(
 ): ProjectOverview[] {
   const search = query.search?.trim().toLocaleLowerCase() ?? ''
   const filter = query.filter ?? 'all'
-  const sort = query.sort ?? 'attention'
+  const sort = query.sort ?? 'health'
 
   return projects
     .filter((project) => matchesSearch(project, search, query.github?.get(project.id))
-      && matchesFilter(project, filter, query.github?.get(project.id)))
+      && matchesFilter(project, filter, query.health?.get(project.id)))
     .sort((left, right) => compareProjects(
       left,
       right,
       sort,
-      query.github?.get(left.id),
-      query.github?.get(right.id),
+      query.health?.get(left.id),
+      query.health?.get(right.id),
     ))
-}
-
-export function needsAttention(project: ProjectOverview, github?: GitHubSummary): boolean {
-  return !project.git.available
-    || project.runtime.status === 'unknown'
-    || (project.git.workingTree?.conflicted ?? 0) > 0
-    || (project.git.upstream?.behind ?? 0) > 0
-    || (github?.pullRequests?.reviewRequestedCount ?? 0) > 0
-    || github?.ci?.status === 'failing'
 }
 
 export function hasWorkingTreeChanges(project: ProjectOverview): boolean {
@@ -101,12 +101,10 @@ function matchesSearch(project: ProjectOverview, search: string, github?: GitHub
     .some((value) => value.toLocaleLowerCase().includes(search))
 }
 
-function matchesFilter(project: ProjectOverview, filter: ProjectFilter, github?: GitHubSummary): boolean {
+function matchesFilter(project: ProjectOverview, filter: ProjectFilter, health?: ProjectHealthSummary): boolean {
   if (filter === 'running') return project.runtime.status === 'running'
   if (filter === 'changes') return hasWorkingTreeChanges(project)
-  if (filter === 'attention') return needsAttention(project, github)
-  if (filter === 'review') return (github?.pullRequests?.reviewRequestedCount ?? 0) > 0
-  if (filter === 'ci-failing') return github?.ci?.status === 'failing'
+  if (['healthy', 'attention', 'unknown'].includes(filter)) return health?.status === filter
   return true
 }
 
@@ -114,8 +112,8 @@ function compareProjects(
   left: ProjectOverview,
   right: ProjectOverview,
   sort: ProjectSort,
-  leftGithub?: GitHubSummary,
-  rightGithub?: GitHubSummary,
+  leftHealth?: ProjectHealthSummary,
+  rightHealth?: ProjectHealthSummary,
 ): number {
   if (sort === 'name') return compareNames(left, right)
 
@@ -124,19 +122,14 @@ function compareProjects(
     return timestampDifference || compareNames(left, right)
   }
 
-  return attentionScore(right, rightGithub) - attentionScore(left, leftGithub) || compareNames(left, right)
+  return healthPriority(rightHealth) - healthPriority(leftHealth) || compareNames(left, right)
 }
 
-function attentionScore(project: ProjectOverview, github?: GitHubSummary): number {
-  let score = 0
-  if (!project.git.available || project.runtime.status === 'unknown') score += 100
-  score += (project.git.workingTree?.conflicted ?? 0) * 20
-  score += (project.git.upstream?.behind ?? 0) * 5
-  if (hasWorkingTreeChanges(project)) score += 2
-  if (project.runtime.status === 'running') score += 1
-  score += (github?.pullRequests?.reviewRequestedCount ?? 0) * 30
-  if (github?.ci?.status === 'failing') score += 40
-  return score
+function healthPriority(health?: ProjectHealthSummary): number {
+  if (!health) return -1
+  if (health.status === 'attention') return 2_000 + (health.issues[0]?.priority ?? 0)
+  if (health.status === 'unknown') return 1_000
+  return 0
 }
 
 function commitTimestamp(project: ProjectOverview): number {

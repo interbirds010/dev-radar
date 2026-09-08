@@ -1,4 +1,8 @@
-import type { GitHubOverviewResponse, ProjectOverviewResponse } from '@dev-radar/shared'
+import type {
+  GitHubOverviewResponse,
+  ProjectHealthOverviewResponse,
+  ProjectOverviewResponse,
+} from '@dev-radar/shared'
 
 export type ProjectLoadStatus = 'idle' | 'loading' | 'ready' | 'unavailable'
 
@@ -8,6 +12,8 @@ export const useProjectsStore = defineStore('projects', () => {
   const discovery = ref<ProjectOverviewResponse | null>(null)
   const githubStatus = ref<ProjectLoadStatus>('idle')
   const githubOverview = ref<GitHubOverviewResponse | null>(null)
+  const healthStatus = ref<ProjectLoadStatus>('idle')
+  const healthOverview = ref<ProjectHealthOverviewResponse | null>(null)
   const lastUpdatedAt = ref<Date | null>(null)
   const githubUpdatedAt = ref<Date | null>(null)
 
@@ -23,10 +29,26 @@ export const useProjectsStore = defineStore('projects', () => {
       })
       status.value = 'ready'
       lastUpdatedAt.value = new Date()
-      void loadGitHub(force)
+      healthStatus.value = 'loading'
+      void loadGitHub(force).then(() => loadHealth())
     } catch {
       discovery.value = null
       status.value = 'unavailable'
+    }
+  }
+
+  async function loadHealth(): Promise<void> {
+    healthStatus.value = 'loading'
+    try {
+      healthOverview.value = await $fetch<ProjectHealthOverviewResponse>('/project-health', {
+        baseURL: config.public.agentBaseUrl,
+        retry: 0,
+        timeout: 30_000,
+      })
+      healthStatus.value = 'ready'
+    } catch {
+      healthOverview.value = null
+      healthStatus.value = 'unavailable'
     }
   }
 
@@ -50,8 +72,10 @@ export const useProjectsStore = defineStore('projects', () => {
   function markUnavailable(): void {
     discovery.value = null
     githubOverview.value = null
+    healthOverview.value = null
     status.value = 'unavailable'
     githubStatus.value = 'unavailable'
+    healthStatus.value = 'unavailable'
   }
 
   return {
@@ -59,10 +83,13 @@ export const useProjectsStore = defineStore('projects', () => {
     discovery,
     githubStatus,
     githubOverview,
+    healthStatus,
+    healthOverview,
     lastUpdatedAt,
     githubUpdatedAt,
     loadProjects,
     loadGitHub,
+    loadHealth,
     markUnavailable,
   }
 })

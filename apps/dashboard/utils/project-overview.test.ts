@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { GitHubSummary, ProjectOverview } from '@dev-radar/shared'
+import type { GitHubSummary, ProjectHealthSummary, ProjectOverview } from '@dev-radar/shared'
 import {
   hasWorkingTreeChanges,
   githubUnavailableMessage,
-  needsAttention,
   selectProjects,
   summarizeGitHub,
   summarizeProjects,
@@ -93,21 +92,48 @@ const github = new Map<string, GitHubSummary>([
   }],
 ])
 
+function health(
+  repositoryId: string,
+  status: ProjectHealthSummary['status'],
+  priority = 0,
+): ProjectHealthSummary {
+  return {
+    repositoryId,
+    projectName: repositoryId,
+    status,
+    issues: status === 'attention' ? [{
+      code: priority > 700 ? 'github_ci_failing' : 'local_tracking_behind',
+      severity: priority > 700 ? 'high' : 'medium',
+      priority,
+      source: priority > 700 ? 'github' : 'local-git',
+      title: 'Needs work',
+      reason: 'An actionable issue exists.',
+    }] : [],
+    primaryReason: status === 'healthy' ? 'No actionable issues detected.' : 'An actionable issue exists.',
+    coverage: [],
+    evaluatedAt: '2026-09-08T12:00:00Z',
+  }
+}
+
+const healthByRepositoryId = new Map([
+  ['running', health('running', 'healthy')],
+  ['dirty', health('dirty', 'attention', 900)],
+  ['behind', health('behind', 'attention', 600)],
+])
+
 describe('project overview', () => {
   it('summarizes actionable workspace signals', () => {
-    expect(summarizeProjects([running, dirty, behind])).toEqual({
+    expect(summarizeProjects([running, dirty, behind], healthByRepositoryId)).toEqual({
       total: 3,
       running: 1,
       changes: 1,
-      attention: 1,
+      attention: 2,
       listeningPorts: 1,
     })
   })
 
-  it('identifies changes and attention independently', () => {
+  it('identifies working tree changes independently from health', () => {
     expect(hasWorkingTreeChanges(dirty)).toBe(true)
-    expect(needsAttention(dirty)).toBe(false)
-    expect(needsAttention(behind)).toBe(true)
   })
 
   it('searches metadata and applies status filters', () => {
@@ -116,12 +142,14 @@ describe('project overview', () => {
     expect(selectProjects(projects, { search: 'github.com/example' })).toEqual([dirty])
     expect(selectProjects(projects, { filter: 'running' })).toEqual([running])
     expect(selectProjects(projects, { filter: 'changes' })).toEqual([dirty])
-    expect(selectProjects(projects, { filter: 'attention' })).toEqual([behind])
+    expect(selectProjects(projects, { filter: 'attention', health: healthByRepositoryId })).toEqual([dirty, behind])
+    expect(selectProjects(projects, { filter: 'healthy', health: healthByRepositoryId })).toEqual([running])
+    expect(selectProjects(projects, { filter: 'unknown', health: healthByRepositoryId })).toEqual([])
   })
 
   it('supports attention, name, and recent sorting', () => {
     const projects = [running, behind, dirty]
-    expect(selectProjects(projects).map(({ id }) => id)).toEqual(['behind', 'dirty', 'running'])
+    expect(selectProjects(projects, { health: healthByRepositoryId }).map(({ id }) => id)).toEqual(['dirty', 'behind', 'running'])
     expect(selectProjects(projects, { sort: 'name' }).map(({ id }) => id)).toEqual(['dirty', 'running', 'behind'])
     expect(selectProjects(projects, { sort: 'recent' }).map(({ id }) => id)).toEqual(['behind', 'dirty', 'running'])
   })
@@ -135,11 +163,10 @@ describe('project overview', () => {
     })
   })
 
-  it('filters review requests and failing CI without changing local identity', () => {
+  it('uses evaluated health for filtering and sorting without changing local identity', () => {
     const projects = [running, dirty, behind]
-    expect(selectProjects(projects, { filter: 'review', github })).toEqual([dirty])
-    expect(selectProjects(projects, { filter: 'ci-failing', github })).toEqual([dirty])
-    expect(needsAttention(dirty, github.get('dirty'))).toBe(true)
+    expect(selectProjects(projects, { filter: 'attention', health: healthByRepositoryId }).map(({ id }) => id)).toEqual(['dirty', 'behind'])
+    expect(selectProjects(projects, { sort: 'health', health: healthByRepositoryId }).map(({ id }) => id)).toEqual(['dirty', 'behind', 'running'])
   })
 
   it('keeps GitHub failure copy isolated from local status', () => {

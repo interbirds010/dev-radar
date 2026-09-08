@@ -130,6 +130,52 @@ export interface GitHubOverviewResponse {
   cached: boolean
 }
 
+export type ProjectHealthStatus = 'healthy' | 'attention' | 'unknown'
+export type HealthSeverity = 'critical' | 'high' | 'medium' | 'low'
+export type HealthSource = 'local-git' | 'runtime' | 'github'
+export type HealthCoverageStatus = 'available' | 'unavailable' | 'unsupported' | 'stale' | 'partial'
+
+export type ProjectHealthIssueCode =
+  | 'git_conflict'
+  | 'github_ci_failing'
+  | 'github_review_requested'
+  | 'local_tracking_behind'
+  | 'local_git_unavailable'
+  | 'runtime_unknown'
+  | 'working_tree_dirty'
+
+export interface ProjectHealthIssue {
+  code: ProjectHealthIssueCode
+  severity: HealthSeverity
+  priority: number
+  source: HealthSource
+  title: string
+  reason: string
+}
+
+export interface ProjectHealthSourceCoverage {
+  source: HealthSource
+  status: HealthCoverageStatus
+  observedAt: string | null
+  reason: string | null
+}
+
+export interface ProjectHealthSummary {
+  repositoryId: string
+  projectName: string
+  status: ProjectHealthStatus
+  issues: ProjectHealthIssue[]
+  primaryReason: string
+  coverage: ProjectHealthSourceCoverage[]
+  evaluatedAt: string
+}
+
+export interface ProjectHealthOverviewResponse {
+  projects: ProjectHealthSummary[]
+  evaluatedAt: string
+  durationMs: number
+}
+
 export interface ProjectDiscoveryWarning {
   path: string
   code: string

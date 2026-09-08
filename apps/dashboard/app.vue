@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import type { GitHubSummary } from '@dev-radar/shared'
+import type { GitHubSummary, ProjectHealthSummary } from '@dev-radar/shared'
 import {
   githubUnavailableMessage,
-  needsAttention,
   selectProjects,
   summarizeGitHub,
   summarizeProjects,
@@ -14,28 +13,32 @@ const agent = useAgentStore()
 const projects = useProjectsStore()
 const searchQuery = ref('')
 const activeFilter = ref<ProjectFilter>('all')
-const sortBy = ref<ProjectSort>('attention')
+const sortBy = ref<ProjectSort>('health')
 
 const allProjects = computed(() => projects.discovery?.projects ?? [])
-const overview = computed(() => summarizeProjects(allProjects.value))
 const githubByRepositoryId = computed(() => new Map(
   (projects.githubOverview?.projects ?? []).map((summary) => [summary.repositoryId, summary]),
 ))
+const healthByRepositoryId = computed(() => new Map(
+  (projects.healthOverview?.projects ?? []).map((summary) => [summary.repositoryId, summary]),
+))
+const overview = computed(() => summarizeProjects(allProjects.value, healthByRepositoryId.value))
 const githubMetrics = computed(() => summarizeGitHub(projects.githubOverview?.projects ?? []))
 const visibleProjects = computed(() => selectProjects(allProjects.value, {
   search: searchQuery.value,
   filter: activeFilter.value,
   sort: sortBy.value,
   github: githubByRepositoryId.value,
+  health: healthByRepositoryId.value,
 }))
 const hasActiveView = computed(() => Boolean(searchQuery.value.trim()) || activeFilter.value !== 'all')
 const filterOptions = computed<Array<{ value: ProjectFilter, label: string, count: number }>>(() => [
   { value: 'all', label: 'All', count: overview.value.total },
+  { value: 'healthy', label: 'Healthy', count: filterCount('healthy') },
+  { value: 'attention', label: 'Attention', count: filterCount('attention') },
+  { value: 'unknown', label: 'Unknown', count: filterCount('unknown') },
   { value: 'running', label: 'Running', count: overview.value.running },
   { value: 'changes', label: 'Changes', count: overview.value.changes },
-  { value: 'attention', label: 'Attention', count: filterCount('attention') },
-  { value: 'review', label: 'Needs review', count: filterCount('review') },
-  { value: 'ci-failing', label: 'CI failing', count: filterCount('ci-failing') },
 ])
 
 const statusLabel = computed(() => {
@@ -120,11 +123,30 @@ function formatDuration(milliseconds: number): string {
 }
 
 function filterCount(filter: ProjectFilter): number {
-  return selectProjects(allProjects.value, { filter, github: githubByRepositoryId.value }).length
+  return selectProjects(allProjects.value, {
+    filter,
+    github: githubByRepositoryId.value,
+    health: healthByRepositoryId.value,
+  }).length
 }
 
 function githubFor(repositoryId: string): GitHubSummary | undefined {
   return githubByRepositoryId.value.get(repositoryId)
+}
+
+function healthFor(repositoryId: string): ProjectHealthSummary | undefined {
+  return healthByRepositoryId.value.get(repositoryId)
+}
+
+function healthTone(health: ProjectHealthSummary | undefined): string {
+  if (health?.status === 'healthy') return 'border-accent/20 bg-accent/[0.07] text-accent'
+  if (health?.status === 'attention') return 'border-amber-300/20 bg-amber-300/[0.08] text-amber-200'
+  return 'border-slate-400/20 bg-slate-400/[0.07] text-slate-300'
+}
+
+function incompleteCoverage(health: ProjectHealthSummary): string | null {
+  const source = health.coverage.find(({ status }) => ['unavailable', 'stale', 'partial'].includes(status))
+  return source ? `${source.source} coverage ${source.status}` : null
 }
 
 function ciLabel(github: GitHubSummary): string {
@@ -343,7 +365,7 @@ watch(
                   v-model="sortBy"
                   class="h-9 rounded-lg border border-line bg-[#0d1218] px-2.5 text-xs text-ink outline-none focus:border-accent/60 focus:ring-2 focus:ring-accent/20"
                 >
-                  <option value="attention">Attention first</option>
+                  <option value="health">Health priority</option>
                   <option value="recent">Recent commit</option>
                   <option value="name">Name</option>
                 </select>
@@ -386,12 +408,6 @@ watch(
 
                 <div class="flex flex-wrap justify-start gap-2 sm:shrink-0 sm:justify-end">
                   <span
-                    v-if="needsAttention(project, githubFor(project.id))"
-                    class="rounded-full border border-amber-300/20 bg-amber-300/[0.08] px-2.5 py-1 text-xs font-medium text-amber-200"
-                  >
-                    Attention
-                  </span>
-                  <span
                     class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium"
                     :class="project.runtime.status === 'running'
                       ? 'border-accent/25 bg-accent/10 text-accent'
@@ -418,6 +434,42 @@ watch(
                   </span>
                 </div>
               </div>
+
+              <section class="mt-4 border-t border-line/80 pt-3" :aria-label="`${project.name} health`">
+                <div class="flex flex-wrap items-center gap-2">
+                  <p class="mr-auto font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-slate-500">Health</p>
+                  <span
+                    class="rounded-md border px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.1em]"
+                    :class="healthTone(healthFor(project.id))"
+                  >
+                    {{ healthFor(project.id)?.status ?? (projects.healthStatus === 'loading' ? 'evaluating' : 'unknown') }}
+                  </span>
+                </div>
+                <template v-if="healthFor(project.id)">
+                  <p
+                    class="mt-2 text-sm font-medium leading-5"
+                    :class="healthFor(project.id)?.status === 'attention' ? 'text-amber-100' : 'text-ink'"
+                  >
+                    {{ healthFor(project.id)?.primaryReason }}
+                  </p>
+                  <ul v-if="(healthFor(project.id)?.issues.length ?? 0) > 1" class="mt-2 space-y-1">
+                    <li
+                      v-for="issue in healthFor(project.id)?.issues.slice(1, 3)"
+                      :key="issue.code"
+                      class="text-xs text-muted"
+                    >
+                      <span class="mr-1 font-mono uppercase text-slate-400">{{ issue.severity }}</span>
+                      {{ issue.title }}
+                    </li>
+                  </ul>
+                  <p v-if="incompleteCoverage(healthFor(project.id)!)" class="mt-2 font-mono text-[11px] text-slate-500">
+                    {{ incompleteCoverage(healthFor(project.id)!) }}
+                  </p>
+                </template>
+                <p v-else class="mt-2 text-xs text-muted">
+                  {{ projects.healthStatus === 'loading' ? 'Combining local and GitHub signals...' : 'Health evaluation is unavailable.' }}
+                </p>
+              </section>
 
               <p class="mt-4 font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-slate-500">Local</p>
               <div class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line/80 pt-3">
