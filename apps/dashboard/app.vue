@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { WORK_CONTEXT_LIMITS, type GitHubSummary, type ProjectHealthSummary, type WorkContext } from '@dev-radar/shared'
+import { WORK_CONTEXT_LIMITS, type GitHubSummary, type ProjectHealthSummary, type ProjectOverview, type WorkContext } from '@dev-radar/shared'
 import { handoffReady } from './utils/handoff'
 import { useHandoff } from './composables/useHandoff'
 import { useWorkContextEditor } from './composables/useWorkContextEditor'
+import { buildPersonalWorkOverview } from './utils/work-overview'
 import {
   selectProjects,
   summarizeGitHub,
@@ -52,6 +53,7 @@ const healthByRepositoryId = computed(() => new Map(
   (projects.healthOverview?.projects ?? []).map((summary) => [summary.repositoryId, summary]),
 ))
 const workContextByRepositoryId = computed(() => new Map(workContexts.contexts.map(context => [context.projectId, context])))
+const workOverview = computed(() => buildPersonalWorkOverview(allProjects.value, workContexts.contexts, healthByRepositoryId.value))
 const workContextFormValid = computed(() => editor.draft.value.actions.length <= WORK_CONTEXT_LIMITS.actions
   && editor.draft.value.actions.every(action => action.text.trim().length > 0 && action.text.trim().length <= WORK_CONTEXT_LIMITS.actionText))
 const overview = computed(() => summarizeProjects(allProjects.value, healthByRepositoryId.value))
@@ -128,9 +130,30 @@ function relativeCommitTime(timestamp: string): string {
     : '방금'
 }
 
+function completedTimeLabel(timestamp: string): string {
+  const completedAt = new Date(timestamp)
+  const now = new Date()
+  const time = completedAt.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
+  if (completedAt.toDateString() === now.toDateString()) return `오늘 ${time}`
+  const yesterday = new Date(now)
+  yesterday.setDate(now.getDate() - 1)
+  if (completedAt.toDateString() === yesterday.toDateString()) return `어제 ${time}`
+  return completedAt.toLocaleDateString('ko-KR', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
+
+function workContextEmptyLabel(emptyLabel: string): string {
+  if (workContexts.status === 'loading' || workContexts.status === 'idle') return '작업 문맥을 불러오는 중입니다.'
+  if (workContexts.status === 'unavailable') return '작업 문맥을 불러올 수 없습니다.'
+  return emptyLabel
+}
+
 function runtimeLabel(project: NonNullable<typeof projects.discovery>['projects'][number]): string {
-  if (project.runtime.status === 'running') return '실행 중'
-  if (project.runtime.status === 'unknown') return '확인 불가'
+  return runtimeStatusLabel(project.runtime.status)
+}
+
+function runtimeStatusLabel(status: ProjectOverview['runtime']['status']): string {
+  if (status === 'running') return '실행 중'
+  if (status === 'unknown') return '확인 불가'
   return '중지됨'
 }
 
@@ -317,6 +340,12 @@ function clearView(): void {
   activeFilter.value = 'all'
 }
 
+async function revealProject(projectId: string): Promise<void> {
+  clearView()
+  await nextTick()
+  document.getElementById(`project-${projectId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
 onMounted(() => agent.startPolling())
 onBeforeUnmount(() => agent.stopPolling())
 
@@ -398,6 +427,110 @@ watch(
         </div>
         <div v-else-if="projects.githubStatus === 'loading'" class="border-t border-line px-4 py-3 text-xs text-muted sm:px-5">
           로컬 상태와 별도로 GitHub 정보를 불러오는 중입니다...
+        </div>
+      </section>
+
+      <section v-if="projects.discovery" class="mb-5 rounded-2xl border border-line bg-panel/90 p-4 shadow-panel sm:p-5" aria-labelledby="work-overview-heading">
+        <div class="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-accent">개인 작업 관제</p>
+            <h2 id="work-overview-heading" class="mt-1 text-lg font-semibold text-ink">내 작업 한눈에</h2>
+            <p class="mt-1 text-xs leading-5 text-muted">사용자 작업 문맥과 자동 감지 상태는 서로 다른 기준으로 표시됩니다.</p>
+          </div>
+          <dl class="flex flex-wrap gap-2 text-[11px] text-muted" aria-label="내 작업 개수 요약">
+            <div class="rounded-full border border-line bg-black/10 px-2.5 py-1">현재 작업 <strong class="ml-1 font-mono text-ink">{{ workOverview.current.length }}</strong></div>
+            <div class="rounded-full border border-line bg-black/10 px-2.5 py-1">다음 작업 <strong class="ml-1 font-mono text-ink">{{ workOverview.next.length }}</strong></div>
+            <div class="rounded-full border border-line bg-black/10 px-2.5 py-1">막힌 프로젝트 <strong class="ml-1 font-mono text-amber-200">{{ workOverview.blocked.length }}</strong></div>
+            <div class="rounded-full border border-line bg-black/10 px-2.5 py-1">확인 필요 <strong class="ml-1 font-mono text-amber-200">{{ workOverview.attention.length }}</strong></div>
+            <div class="rounded-full border border-line bg-black/10 px-2.5 py-1">최근 완료 <strong class="ml-1 font-mono text-accent">{{ workOverview.completed.length }}</strong></div>
+          </dl>
+        </div>
+
+        <div class="mt-4 grid auto-cols-[minmax(16rem,85%)] grid-flow-col gap-3 overflow-x-auto pb-2 [scroll-snap-type:x_mandatory] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:auto-cols-auto lg:grid-flow-row lg:grid-cols-5 lg:overflow-visible lg:pb-0">
+          <article class="h-64 min-w-0 rounded-xl border border-line/80 bg-black/10 p-3 [scroll-snap-align:start]">
+            <div class="flex items-center justify-between gap-2 border-b border-line/70 pb-2">
+              <h3 class="text-sm font-semibold text-ink">현재 작업</h3>
+              <span class="text-[10px] text-slate-500">사용자 작성</span>
+            </div>
+            <ul v-if="workOverview.current.length" class="mt-2 max-h-48 space-y-2 overflow-y-auto pr-1">
+              <li v-for="item in workOverview.current" :key="item.projectId">
+                <button type="button" class="w-full rounded-lg border border-transparent px-2 py-1.5 text-left transition hover:border-line hover:bg-white/[0.025] focus:outline-none focus:ring-2 focus:ring-accent/40" @click="revealProject(item.projectId)">
+                  <span class="flex items-center justify-between gap-2 text-xs font-medium text-ink">
+                    <span class="truncate">{{ item.projectName }}</span>
+                    <span class="shrink-0 text-[10px]" :class="item.runtimeStatus === 'running' ? 'text-accent' : 'text-slate-500'">{{ runtimeStatusLabel(item.runtimeStatus) }}</span>
+                  </span>
+                  <span class="mt-1 block max-h-10 overflow-hidden break-words text-xs leading-5 text-muted">{{ item.currentFocus }}</span>
+                </button>
+              </li>
+            </ul>
+            <p v-else class="mt-3 text-xs leading-5 text-muted">{{ workContextEmptyLabel('기록된 현재 작업이 없습니다.') }}</p>
+          </article>
+
+          <article class="h-64 min-w-0 rounded-xl border border-line/80 bg-black/10 p-3 [scroll-snap-align:start]">
+            <div class="flex items-center justify-between gap-2 border-b border-line/70 pb-2">
+              <h3 class="text-sm font-semibold text-ink">다음 작업</h3>
+              <span class="text-[10px] text-slate-500">사용자 작성</span>
+            </div>
+            <ul v-if="workOverview.next.length" class="mt-2 max-h-48 space-y-2 overflow-y-auto pr-1">
+              <li v-for="item in workOverview.next" :key="item.projectId">
+                <button type="button" class="w-full rounded-lg border border-transparent px-2 py-1.5 text-left transition hover:border-line hover:bg-white/[0.025] focus:outline-none focus:ring-2 focus:ring-accent/40" @click="revealProject(item.projectId)">
+                  <span class="block truncate text-xs font-medium text-ink">{{ item.projectName }}</span>
+                  <span class="mt-1 block max-h-10 overflow-hidden break-words text-xs leading-5 text-muted">{{ item.action }}</span>
+                  <span v-if="item.remaining" class="mt-1 block text-[10px] text-slate-500">외 {{ item.remaining }}개</span>
+                </button>
+              </li>
+            </ul>
+            <p v-else class="mt-3 text-xs leading-5 text-muted">{{ workContextEmptyLabel('등록된 다음 작업이 없습니다.') }}</p>
+          </article>
+
+          <article class="h-64 min-w-0 rounded-xl border border-amber-300/15 bg-amber-300/[0.025] p-3 [scroll-snap-align:start]">
+            <div class="flex items-center justify-between gap-2 border-b border-line/70 pb-2">
+              <h3 class="text-sm font-semibold text-ink">막힌 점</h3>
+              <span class="text-[10px] text-amber-200">사용자 작성</span>
+            </div>
+            <ul v-if="workOverview.blocked.length" class="mt-2 max-h-48 space-y-2 overflow-y-auto pr-1">
+              <li v-for="item in workOverview.blocked" :key="item.projectId">
+                <button type="button" class="w-full rounded-lg border border-transparent px-2 py-1.5 text-left transition hover:border-amber-300/20 hover:bg-amber-300/[0.04] focus:outline-none focus:ring-2 focus:ring-amber-300/30" @click="revealProject(item.projectId)">
+                  <span class="block truncate text-xs font-medium text-ink">{{ item.projectName }}</span>
+                  <span class="mt-1 block max-h-10 overflow-hidden break-words text-xs leading-5 text-amber-100">{{ item.blocker }}</span>
+                </button>
+              </li>
+            </ul>
+            <p v-else class="mt-3 text-xs leading-5 text-muted">{{ workContextEmptyLabel('기록된 막힌 점이 없습니다.') }}</p>
+          </article>
+
+          <article class="h-64 min-w-0 rounded-xl border border-amber-300/15 bg-black/10 p-3 [scroll-snap-align:start]">
+            <div class="flex items-center justify-between gap-2 border-b border-line/70 pb-2">
+              <h3 class="text-sm font-semibold text-ink">확인 필요</h3>
+              <span class="text-[10px] text-accent">자동 감지</span>
+            </div>
+            <ul v-if="workOverview.attention.length" class="mt-2 max-h-48 space-y-2 overflow-y-auto pr-1">
+              <li v-for="item in workOverview.attention" :key="item.projectId">
+                <button type="button" class="w-full rounded-lg border border-transparent px-2 py-1.5 text-left transition hover:border-amber-300/20 hover:bg-amber-300/[0.04] focus:outline-none focus:ring-2 focus:ring-amber-300/30" @click="revealProject(item.projectId)">
+                  <span class="block truncate text-xs font-medium text-ink">{{ item.projectName }}</span>
+                  <span class="mt-1 block max-h-10 overflow-hidden break-words text-xs leading-5 text-amber-100">{{ healthReason(item.health) }}</span>
+                </button>
+              </li>
+            </ul>
+            <p v-else class="mt-3 text-xs leading-5 text-muted">{{ projects.healthStatus === 'loading' ? '프로젝트 상태를 평가하는 중입니다.' : '자동 감지상 확인할 프로젝트가 없습니다.' }}</p>
+          </article>
+
+          <article class="h-64 min-w-0 rounded-xl border border-accent/15 bg-accent/[0.025] p-3 [scroll-snap-align:start]">
+            <div class="flex items-center justify-between gap-2 border-b border-line/70 pb-2">
+              <h3 class="text-sm font-semibold text-ink">최근 완료</h3>
+              <span class="text-[10px] text-slate-500">최신 5개</span>
+            </div>
+            <ul v-if="workOverview.completed.length" class="mt-2 max-h-48 space-y-2 overflow-y-auto pr-1">
+              <li v-for="item in workOverview.completed" :key="`${item.projectId}:${item.actionId}`">
+                <button type="button" class="w-full rounded-lg border border-transparent px-2 py-1.5 text-left transition hover:border-accent/20 hover:bg-accent/[0.04] focus:outline-none focus:ring-2 focus:ring-accent/30" @click="revealProject(item.projectId)">
+                  <span class="block truncate text-xs font-medium text-ink">{{ item.projectName }}</span>
+                  <span class="mt-1 block truncate text-xs text-muted" :title="item.action">{{ item.action }}</span>
+                  <time class="mt-1 block text-[10px] text-slate-500" :datetime="item.completedAt">{{ completedTimeLabel(item.completedAt) }}</time>
+                </button>
+              </li>
+            </ul>
+            <p v-else class="mt-3 text-xs leading-5 text-muted">{{ workContextEmptyLabel('최근 완료한 작업이 없습니다.') }}</p>
+          </article>
         </div>
       </section>
 
@@ -538,6 +671,7 @@ watch(
             <li
               v-for="project in visibleProjects"
               :key="project.id"
+              :id="`project-${project.id}`"
               class="rounded-xl border border-line bg-black/10 px-4 py-4"
             >
               <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">

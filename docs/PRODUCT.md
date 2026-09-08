@@ -57,3 +57,7 @@
 ## Local Project Work Context
 
 Dashboard는 `자동 감지` 상태와 사용자가 작성한 `작업 문맥`을 분리해 보여준다. 작업 문맥은 현재 작업, 다음 작업, 막힌 점, 메모만 다루며 범용 task manager가 아니다. 데이터는 로컬에만 저장되고 외부로 동기화되지 않으며 Codex Handoff 미리보기에 참고 데이터로 포함된다.
+
+## Personal Work Overview
+
+Dashboard 상단은 기존 Work Context에서 현재 작업, 첫 번째 미완료 작업, 사용자가 기록한 막힌 점, 최근 완료를 파생하고 기존 Health snapshot에서 자동 감지상 확인이 필요한 프로젝트만 별도로 보여준다. Overview는 저장소나 API 계약을 추가하지 않으며 각 항목에서 기존 프로젝트 카드로 바로 이동한다.
