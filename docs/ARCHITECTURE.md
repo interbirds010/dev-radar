@@ -39,7 +39,16 @@ Dashboard와 Local Agent는 분리한다. Dashboard는 운영체제 정보를 �
 - diff와 source contents, credential helper, token, SSH key는 읽지 않는다.
 - remote URL의 userinfo, query, fragment는 API 응답 전에 제거한다.
 
-GitHub 연동은 향후 별도 remote provider 계층으로 추가해 로컬 수집 책임과 분리한다.
+## GitHub provider boundary
+
+- Dashboard는 `gh`를 직접 실행하지 않고 Local Agent의 `/github-overview` batch endpoint만 호출한다.
+- GitHub CLI 실행은 `github-adapter`, 응답 매핑은 `github-provider`, cache와 bounded concurrency는 `github-service`가 담당한다.
+- provider는 read-only GraphQL repository/PR 조회와 default branch 기준 최근 Actions run 조회만 수행한다. diff, source, comment, merge 등 write 작업은 요청하지 않는다.
+- origin URL parser는 일반 HTTPS, SCP-style SSH, `ssh://` GitHub URL을 지원한다. 다른 provider와 잘못된 remote는 오류 대신 `unsupported`로 취급한다.
+- `gh` command timeout은 8초, repository concurrency는 3, GitHub metadata cache는 45초다. repository 하나의 실패는 다른 결과와 `/projects`에 영향을 주지 않는다.
+- `gh auth status`와 현재 login만 확인하며 기존 GitHub CLI credential store를 사용한다. token, raw stderr, authorization metadata를 API, Dashboard, log에 전달하지 않는다.
+- `/projects`의 local Git/runtime 결과와 `/github-overview`의 remote 결과는 분리되어 있다. local tracking ahead/behind는 저장된 tracking ref 기준이고 GitHub SHA는 조회 시점의 remote default branch HEAD다.
+- SHA가 다르더라도 commit graph를 가져오지 않으므로 behind로 단정하지 않고 remote가 다르다는 사실만 표시한다. 자동 fetch는 수행하지 않는다.
 
 ## Windows runtime inspector boundary
 
@@ -82,4 +91,4 @@ Agent가 다룰 수 있는 metadata:
 - access token과 API key
 - credential
 
-현재 통신은 localhost 내부로 제한한다. 외부 전송 기능은 없다.
+현재 Agent API 통신은 localhost 내부로 제한한다. GitHub metadata 조회만 기존 `gh` 인증으로 GitHub에 read-only 요청하며 source와 credential은 전송하거나 저장하지 않는다.

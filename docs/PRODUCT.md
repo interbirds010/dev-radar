@@ -33,3 +33,11 @@
 - 주의 필요도, 최근 commit, 이름 기준 정렬을 지원한다.
 - 마지막 갱신 시각과 각 inspector의 수집 시간을 표시한다.
 - 검색 결과 없음, agent 연결 끊김, 로딩, repository 없음 상태를 구분한다.
+
+## GitHub project overview
+
+- local runtime/Git과 GitHub remote freshness를 별도 섹션과 별도 수집 주기로 보여준다.
+- GitHub repository, default branch HEAD, 최근 remote 갱신 시각, open PR, 내 review request, default branch CI를 프로젝트 단위로 결합한다.
+- review request와 failing CI를 상위 action queue와 필터로 제공한다.
+- GitHub CLI 미설치, 미인증, timeout, 비 GitHub origin은 로컬 모니터링을 중단시키지 않는다.
+- 현재 integration은 read-only이며 fetch, PR write, merge, comment, issue 관리를 수행하지 않는다.

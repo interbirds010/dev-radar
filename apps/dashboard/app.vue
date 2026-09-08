@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import type { GitHubSummary } from '@dev-radar/shared'
 import {
+  githubUnavailableMessage,
   needsAttention,
   selectProjects,
+  summarizeGitHub,
   summarizeProjects,
   type ProjectFilter,
   type ProjectSort,
@@ -15,17 +18,24 @@ const sortBy = ref<ProjectSort>('attention')
 
 const allProjects = computed(() => projects.discovery?.projects ?? [])
 const overview = computed(() => summarizeProjects(allProjects.value))
+const githubByRepositoryId = computed(() => new Map(
+  (projects.githubOverview?.projects ?? []).map((summary) => [summary.repositoryId, summary]),
+))
+const githubMetrics = computed(() => summarizeGitHub(projects.githubOverview?.projects ?? []))
 const visibleProjects = computed(() => selectProjects(allProjects.value, {
   search: searchQuery.value,
   filter: activeFilter.value,
   sort: sortBy.value,
+  github: githubByRepositoryId.value,
 }))
 const hasActiveView = computed(() => Boolean(searchQuery.value.trim()) || activeFilter.value !== 'all')
 const filterOptions = computed<Array<{ value: ProjectFilter, label: string, count: number }>>(() => [
   { value: 'all', label: 'All', count: overview.value.total },
   { value: 'running', label: 'Running', count: overview.value.running },
   { value: 'changes', label: 'Changes', count: overview.value.changes },
-  { value: 'attention', label: 'Attention', count: overview.value.attention },
+  { value: 'attention', label: 'Attention', count: filterCount('attention') },
+  { value: 'review', label: 'Needs review', count: filterCount('review') },
+  { value: 'ci-failing', label: 'CI failing', count: filterCount('ci-failing') },
 ])
 
 const statusLabel = computed(() => {
@@ -109,6 +119,36 @@ function formatDuration(milliseconds: number): string {
     : `${(milliseconds / 1_000).toFixed(1)} s`
 }
 
+function filterCount(filter: ProjectFilter): number {
+  return selectProjects(allProjects.value, { filter, github: githubByRepositoryId.value }).length
+}
+
+function githubFor(repositoryId: string): GitHubSummary | undefined {
+  return githubByRepositoryId.value.get(repositoryId)
+}
+
+function ciLabel(github: GitHubSummary): string {
+  if (!github.ci) return 'CI unknown'
+  if (github.ci.status === 'passing') return 'CI passing'
+  if (github.ci.status === 'failing') return 'CI failed'
+  if (github.ci.status === 'running') return 'CI running'
+  if (github.ci.status === 'none') return 'No Actions'
+  return 'CI unknown'
+}
+
+function remoteRelation(
+  project: NonNullable<typeof projects.discovery>['projects'][number],
+  github: GitHubSummary,
+): string | null {
+  if (!github.repository || !github.remote || !project.git.head) return null
+  if (project.git.branch === github.repository.defaultBranch) {
+    return project.git.head.sha === github.remote.defaultBranchSha
+      ? 'Matches local HEAD'
+      : 'Remote differs from local HEAD'
+  }
+  return `Default branch HEAD ${github.remote.defaultBranchSha.slice(0, 7)}`
+}
+
 function clearView(): void {
   searchQuery.value = ''
   activeFilter.value = 'all'
@@ -140,7 +180,7 @@ watch(
           <span class="text-sm font-semibold tracking-wide text-ink">DevRadar</span>
         </div>
         <div class="text-right">
-          <span class="block font-mono text-xs uppercase tracking-[0.16em] text-muted">Local only</span>
+          <span class="block font-mono text-xs uppercase tracking-[0.16em] text-muted">Local + GitHub</span>
           <time v-if="projects.lastUpdatedAt" class="mt-0.5 hidden text-xs text-slate-500 sm:block" :datetime="projects.lastUpdatedAt.toISOString()">
             Updated {{ projects.lastUpdatedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }}
           </time>
@@ -178,10 +218,22 @@ watch(
             <dd class="mt-1 font-mono text-2xl font-medium text-ink">{{ overview.listeningPorts }}</dd>
           </div>
         </dl>
+        <div
+          v-if="projects.githubStatus === 'ready'"
+          class="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line px-4 py-3 text-xs text-muted sm:px-5"
+        >
+          <span class="font-medium text-ink">GitHub action queue</span>
+          <span>Reviews <strong class="ml-1 font-mono font-medium" :class="githubMetrics.reviewRequests ? 'text-amber-200' : 'text-ink'">{{ githubMetrics.reviewRequests }}</strong></span>
+          <span>CI failing <strong class="ml-1 font-mono font-medium" :class="githubMetrics.failingCi ? 'text-rose-300' : 'text-ink'">{{ githubMetrics.failingCi }}</strong></span>
+          <span class="ml-auto hidden font-mono text-slate-600 sm:inline">{{ githubMetrics.repositories }} GitHub repositories</span>
+        </div>
+        <div v-else-if="projects.githubStatus === 'loading'" class="border-t border-line px-4 py-3 text-xs text-muted sm:px-5">
+          Loading GitHub metadata separately from local status...
+        </div>
       </section>
 
-      <div class="grid gap-5 lg:grid-cols-[0.72fr_1.28fr]">
-        <section class="rounded-2xl border border-line bg-panel/90 p-6 shadow-panel" aria-labelledby="agent-status-heading">
+      <div class="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,0.72fr)_minmax(0,1.28fr)]">
+        <section class="min-w-0 rounded-2xl border border-line bg-panel/90 p-6 shadow-panel" aria-labelledby="agent-status-heading">
           <div class="flex items-start justify-between gap-4">
             <div>
               <p class="font-mono text-xs uppercase tracking-[0.18em] text-muted">Agent</p>
@@ -223,7 +275,7 @@ watch(
           </div>
         </section>
 
-        <section class="min-h-72 rounded-2xl border border-line bg-panel/90 p-6 shadow-panel" aria-labelledby="projects-heading">
+        <section class="min-h-72 min-w-0 rounded-2xl border border-line bg-panel/90 p-6 shadow-panel" aria-labelledby="projects-heading">
           <div class="flex items-center justify-between gap-4">
             <div>
               <p class="font-mono text-xs uppercase tracking-[0.18em] text-muted">Workspace</p>
@@ -319,7 +371,7 @@ watch(
               :key="project.id"
               class="rounded-xl border border-line bg-black/10 px-4 py-4"
             >
-              <div class="flex items-start justify-between gap-4">
+              <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                 <div class="flex min-w-0 items-center gap-3">
                   <div class="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-line bg-white/[0.025] text-accent" aria-hidden="true">
                     <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
@@ -332,9 +384,9 @@ watch(
                   </div>
                 </div>
 
-                <div class="flex shrink-0 flex-wrap justify-end gap-2">
+                <div class="flex flex-wrap justify-start gap-2 sm:shrink-0 sm:justify-end">
                   <span
-                    v-if="needsAttention(project)"
+                    v-if="needsAttention(project, githubFor(project.id))"
                     class="rounded-full border border-amber-300/20 bg-amber-300/[0.08] px-2.5 py-1 text-xs font-medium text-amber-200"
                   >
                     Attention
@@ -367,6 +419,7 @@ watch(
                 </div>
               </div>
 
+              <p class="mt-4 font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-slate-500">Local</p>
               <div class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line/80 pt-3">
                 <span v-if="project.runtime.status === 'running'" class="font-mono text-xs text-muted">
                   {{ processLabel(project) }}
@@ -439,6 +492,71 @@ watch(
                 </p>
               </div>
 
+              <section class="mt-3 border-t border-line/60 pt-3" :aria-label="`${project.name} GitHub status`">
+                <div class="flex items-center justify-between gap-3">
+                  <p class="font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-slate-500">GitHub</p>
+                  <span v-if="projects.githubStatus === 'loading'" class="animate-pulse text-xs text-muted">Checking...</span>
+                </div>
+
+                <template v-if="githubFor(project.id)?.status === 'available'">
+                  <div class="mt-2 flex flex-wrap items-center gap-2">
+                    <span
+                      class="rounded-md border px-2 py-1 text-xs font-medium"
+                      :class="githubFor(project.id)?.ci?.status === 'passing'
+                        ? 'border-accent/20 bg-accent/[0.07] text-accent'
+                        : githubFor(project.id)?.ci?.status === 'failing'
+                          ? 'border-rose-400/20 bg-rose-400/[0.08] text-rose-300'
+                          : githubFor(project.id)?.ci?.status === 'running'
+                            ? 'border-amber-300/20 bg-amber-300/[0.08] text-amber-200'
+                            : 'border-line bg-white/[0.025] text-muted'"
+                    >
+                      {{ ciLabel(githubFor(project.id)!) }}
+                    </span>
+                    <span class="text-xs text-muted">
+                      <strong class="font-mono font-medium text-ink">{{ githubFor(project.id)?.pullRequests?.openCount ?? 0 }}</strong> open PR
+                    </span>
+                    <span v-if="githubFor(project.id)?.pullRequests?.reviewRequestedCount" class="text-xs text-amber-200">
+                      <strong class="font-mono font-medium">{{ githubFor(project.id)?.pullRequests?.reviewRequestedCount }}</strong> needs your review
+                    </span>
+                  </div>
+                  <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+                    <a
+                      class="font-mono text-ink underline decoration-line underline-offset-4 hover:text-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
+                      :href="githubFor(project.id)?.repository?.url"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {{ githubFor(project.id)?.repository?.owner }}/{{ githubFor(project.id)?.repository?.name }}
+                    </a>
+                    <span v-if="githubFor(project.id)?.remote && githubFor(project.id)?.repository">
+                      {{ githubFor(project.id)?.repository?.defaultBranch }} updated {{ relativeCommitTime(githubFor(project.id)!.remote!.updatedAt) }}
+                    </span>
+                    <span v-if="remoteRelation(project, githubFor(project.id)!)" class="text-slate-400">
+                      {{ remoteRelation(project, githubFor(project.id)!) }}
+                    </span>
+                  </div>
+                  <ul v-if="githubFor(project.id)?.pullRequests?.items.length" class="mt-2 space-y-1.5">
+                    <li v-for="pullRequest in githubFor(project.id)?.pullRequests?.items.slice(0, 2)" :key="pullRequest.number" class="min-w-0 text-xs">
+                      <a class="flex min-w-0 gap-2 text-muted hover:text-ink focus:outline-none focus:ring-2 focus:ring-accent/30" :href="pullRequest.url" target="_blank" rel="noreferrer">
+                        <span class="shrink-0 font-mono text-accent">#{{ pullRequest.number }}</span>
+                        <span class="truncate" :title="pullRequest.title">{{ pullRequest.title }}</span>
+                      </a>
+                    </li>
+                  </ul>
+                </template>
+
+                <p
+                  v-else-if="githubFor(project.id) && githubFor(project.id)?.status !== 'available'"
+                  class="mt-2 text-xs"
+                  :class="['unauthenticated', 'timeout'].includes(githubFor(project.id)!.status) ? 'text-amber-200' : 'text-muted'"
+                >
+                  {{ githubUnavailableMessage(githubFor(project.id)!.status) }}
+                </p>
+                <p v-else-if="projects.githubStatus === 'unavailable'" class="mt-2 text-xs text-muted">
+                  GitHub metadata is unavailable. Local status is unaffected.
+                </p>
+              </section>
+
               <p class="mt-3 truncate border-t border-line/60 pt-3 font-mono text-xs text-muted" :title="project.path">
                 {{ project.path }}
               </p>
@@ -469,7 +587,7 @@ watch(
           </div>
 
           <p v-if="projects.discovery" class="mt-4 text-right font-mono text-[11px] text-slate-600">
-            Discovery {{ formatDuration(projects.discovery.durationMs) }} · Git {{ formatDuration(projects.discovery.gitDurationMs) }} · Runtime {{ formatDuration(projects.discovery.runtimeDurationMs) }}
+            Discovery {{ formatDuration(projects.discovery.durationMs) }} · Git {{ formatDuration(projects.discovery.gitDurationMs) }} · Runtime {{ formatDuration(projects.discovery.runtimeDurationMs) }}<template v-if="projects.githubOverview"> · GitHub {{ formatDuration(projects.githubOverview.durationMs) }}{{ projects.githubOverview.cached ? ' cached' : '' }}</template>
           </p>
         </section>
       </div>

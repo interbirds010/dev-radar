@@ -69,6 +69,67 @@ export interface ProjectOverview extends ProjectSummary {
   runtime: RuntimeSummary
 }
 
+export type GitHubAvailability =
+  | 'available'
+  | 'unavailable'
+  | 'unauthenticated'
+  | 'unsupported'
+  | 'timeout'
+
+export interface GitHubRepositorySummary {
+  owner: string
+  name: string
+  url: string
+  defaultBranch: string
+}
+
+export interface GitHubRemoteSummary {
+  defaultBranchSha: string
+  updatedAt: string
+}
+
+export interface GitHubPullRequestSummary {
+  number: number
+  title: string
+  authorLogin: string | null
+  headBranch: string
+  baseBranch: string
+  draft: boolean
+  reviewRequested: boolean
+  updatedAt: string
+  url: string
+}
+
+export interface GitHubPullRequestsSummary {
+  openCount: number
+  reviewRequestedCount: number
+  items: GitHubPullRequestSummary[]
+}
+
+export interface GitHubCiSummary {
+  status: 'passing' | 'failing' | 'running' | 'unknown' | 'none'
+  conclusion: string | null
+  workflowName: string | null
+  updatedAt: string | null
+}
+
+export interface GitHubSummary {
+  repositoryId: string
+  status: GitHubAvailability
+  authenticated: boolean | null
+  repository: GitHubRepositorySummary | null
+  remote: GitHubRemoteSummary | null
+  pullRequests: GitHubPullRequestsSummary | null
+  ci: GitHubCiSummary | null
+  fetchedAt: string | null
+}
+
+export interface GitHubOverviewResponse {
+  projects: GitHubSummary[]
+  durationMs: number
+  cached: boolean
+}
+
 export interface ProjectDiscoveryWarning {
   path: string
   code: string

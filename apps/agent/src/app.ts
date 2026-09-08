@@ -1,6 +1,6 @@
 import cors from '@koa/cors'
 import Koa from 'koa'
-import type { AgentHealth, ProjectOverviewResponse } from '@dev-radar/shared'
+import type { AgentHealth, GitHubOverviewResponse, ProjectOverviewResponse } from '@dev-radar/shared'
 import {
   AGENT_VERSION,
   DISCOVERY_CACHE_TTL_MS,
@@ -9,6 +9,9 @@ import {
   GIT_COMMAND_TIMEOUT_MS,
   GIT_INSPECTION_CONCURRENCY,
   GIT_STATUS_CACHE_TTL_MS,
+  GITHUB_COMMAND_TIMEOUT_MS,
+  GITHUB_INSPECTION_CONCURRENCY,
+  GITHUB_STATUS_CACHE_TTL_MS,
   RUNTIME_COMMAND_TIMEOUT_MS,
   RUNTIME_PROCESS_TREE_MAX_DEPTH,
   RUNTIME_SNAPSHOT_CACHE_TTL_MS,
@@ -18,12 +21,16 @@ import { createProjectDiscoveryService, type ProjectDiscoveryService } from './p
 import { createGitAdapter } from './git-adapter.js'
 import { createGitInspector } from './git-inspector.js'
 import { createGitStatusService, type GitStatusService } from './git-service.js'
+import { createGitHubAdapter } from './github-adapter.js'
+import { createGitHubProvider } from './github-provider.js'
+import { createGitHubService, type GitHubService } from './github-service.js'
 import { createPowerShellRunner, createWindowsRuntimeAdapter } from './process-adapter.js'
 import { createRuntimeService, type RuntimeService } from './runtime-service.js'
 
 export interface AgentAppOptions {
   projectDiscovery?: ProjectDiscoveryService
   gitStatus?: GitStatusService
+  github?: GitHubService
   runtime?: RuntimeService
 }
 
@@ -38,6 +45,11 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
     inspector: createGitInspector(createGitAdapter({ timeoutMs: GIT_COMMAND_TIMEOUT_MS })),
     concurrency: GIT_INSPECTION_CONCURRENCY,
     cacheTtlMs: GIT_STATUS_CACHE_TTL_MS,
+  })
+  const github = options.github ?? createGitHubService({
+    provider: createGitHubProvider(createGitHubAdapter({ timeoutMs: GITHUB_COMMAND_TIMEOUT_MS })),
+    concurrency: GITHUB_INSPECTION_CONCURRENCY,
+    cacheTtlMs: GITHUB_STATUS_CACHE_TTL_MS,
   })
   const runtime = options.runtime ?? createRuntimeService({
     adapter: createWindowsRuntimeAdapter(createPowerShellRunner({
@@ -96,6 +108,19 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
         portSnapshotDurationMs: runtimeInspection.portSnapshotDurationMs,
         runtimeCached: runtimeInspection.cached,
       }
+      context.status = 200
+      context.body = response
+      return
+    }
+
+    if (context.method === 'GET' && context.path === '/github-overview') {
+      const discovery = await projectDiscovery.getProjects()
+      const inspection = await gitStatus.inspectProjects(discovery.projects)
+      const response: GitHubOverviewResponse = await github.inspectProjects(
+        discovery.projects,
+        inspection.statuses,
+        { force: context.query.refresh === '1' },
+      )
       context.status = 200
       context.body = response
       return

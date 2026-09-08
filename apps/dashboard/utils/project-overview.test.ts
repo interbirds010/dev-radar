@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import type { ProjectOverview } from '@dev-radar/shared'
+import type { GitHubSummary, ProjectOverview } from '@dev-radar/shared'
 import {
   hasWorkingTreeChanges,
+  githubUnavailableMessage,
   needsAttention,
   selectProjects,
+  summarizeGitHub,
   summarizeProjects,
 } from './project-overview'
 
@@ -78,6 +80,19 @@ const behind = project({
   },
 })
 
+const github = new Map<string, GitHubSummary>([
+  ['dirty', {
+    repositoryId: 'dirty',
+    status: 'available',
+    authenticated: true,
+    repository: { owner: 'example', name: 'api', url: 'https://github.com/example/api', defaultBranch: 'main' },
+    remote: { defaultBranchSha: 'remote', updatedAt: '2026-09-06T00:00:00Z' },
+    pullRequests: { openCount: 2, reviewRequestedCount: 1, items: [] },
+    ci: { status: 'failing', conclusion: 'failure', workflowName: 'CI', updatedAt: '2026-09-06T00:00:00Z' },
+    fetchedAt: '2026-09-06T00:00:00Z',
+  }],
+])
+
 describe('project overview', () => {
   it('summarizes actionable workspace signals', () => {
     expect(summarizeProjects([running, dirty, behind])).toEqual({
@@ -109,5 +124,28 @@ describe('project overview', () => {
     expect(selectProjects(projects).map(({ id }) => id)).toEqual(['behind', 'dirty', 'running'])
     expect(selectProjects(projects, { sort: 'name' }).map(({ id }) => id)).toEqual(['dirty', 'running', 'behind'])
     expect(selectProjects(projects, { sort: 'recent' }).map(({ id }) => id)).toEqual(['behind', 'dirty', 'running'])
+  })
+
+  it('summarizes actionable GitHub signals', () => {
+    expect(summarizeGitHub([...github.values()])).toEqual({
+      repositories: 1,
+      openPullRequests: 2,
+      reviewRequests: 1,
+      failingCi: 1,
+    })
+  })
+
+  it('filters review requests and failing CI without changing local identity', () => {
+    const projects = [running, dirty, behind]
+    expect(selectProjects(projects, { filter: 'review', github })).toEqual([dirty])
+    expect(selectProjects(projects, { filter: 'ci-failing', github })).toEqual([dirty])
+    expect(needsAttention(dirty, github.get('dirty'))).toBe(true)
+  })
+
+  it('keeps GitHub failure copy isolated from local status', () => {
+    expect(githubUnavailableMessage('unauthenticated')).toContain('Authentication required')
+    expect(githubUnavailableMessage('timeout')).toContain('Local status is unaffected')
+    expect(githubUnavailableMessage('unsupported')).toBe('No GitHub origin detected.')
+    expect(githubUnavailableMessage('unavailable')).toContain('metadata is unavailable')
   })
 })

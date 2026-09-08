@@ -5,7 +5,7 @@
 - **Batch 2 — Local Git Inspector (complete):** branch, commit, working tree, local tracking 상태
 - **Batch 3 — Runtime / Port Inspector (complete):** Windows process tree와 실제 LISTEN port 연결
 - **Batch 4 — Dashboard Project Overview (complete):** 전체 요약, 검색, 상태 필터, 우선순위 정렬, 프로젝트별 통합 상태 화면
-- **Batch 5 — GitHub Integration:** PR, CI, remote activity
+- **Batch 5 — GitHub Integration (complete):** GitHub repository/default branch HEAD, PR/review, CI, remote freshness
 - **Batch 6 — Project Health:** 상태 신호의 요약과 이상 감지
 - **Batch 7 — Codex Handoff:** 현재 작업 문맥 전달
 - **Batch 8+ — Cloud / Account / Team / SaaS:** 로컬 제품 검증 후 확장 여부 검토

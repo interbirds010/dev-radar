@@ -1,6 +1,6 @@
 import request from 'supertest'
 import { describe, expect, it } from 'vitest'
-import type { GitStatusSummary, ProjectDiscoveryResponse, RuntimeSummary } from '@dev-radar/shared'
+import type { GitHubOverviewResponse, GitStatusSummary, ProjectDiscoveryResponse, RuntimeSummary } from '@dev-radar/shared'
 import { createAgentApp } from './app.js'
 
 const projectsResponse: ProjectDiscoveryResponse = {
@@ -44,6 +44,21 @@ const runtimeBatch = {
   durationMs: 8.4,
   processSnapshotDurationMs: 5.1,
   portSnapshotDurationMs: 7.2,
+  cached: false,
+}
+
+const githubBatch: GitHubOverviewResponse = {
+  projects: [{
+    repositoryId: 'repo_123',
+    status: 'unsupported',
+    authenticated: null,
+    repository: null,
+    remote: null,
+    pullRequests: null,
+    ci: null,
+    fetchedAt: null,
+  }],
+  durationMs: 2.1,
   cached: false,
 }
 
@@ -103,6 +118,27 @@ describe('DevRadar agent', () => {
     expect(response.status).toBe(200)
     expect(gitForceValue).toBe(true)
     expect(runtimeForceValue).toBe(true)
+  })
+
+  it('returns GitHub metadata separately and forces only its remote cache', async () => {
+    let githubForceValue = false
+    const response = await request(createAgentApp({
+      projectDiscovery: { getProjects: async () => projectsResponse },
+      gitStatus: {
+        inspectProjects: async () => ({ statuses: [gitStatus], durationMs: 1, cached: true }),
+      },
+      github: {
+        inspectProjects: async (_projects, _statuses, options) => {
+          githubForceValue = options?.force ?? false
+          return githubBatch
+        },
+      },
+      runtime: { inspectProjects: async () => runtimeBatch },
+    }).callback()).get('/github-overview?refresh=1')
+
+    expect(response.status).toBe(200)
+    expect(response.body).toEqual(githubBatch)
+    expect(githubForceValue).toBe(true)
   })
 
   it('does not expose unknown routes', async () => {
