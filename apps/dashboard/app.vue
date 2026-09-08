@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { GitHubSummary, ProjectHealthSummary } from '@dev-radar/shared'
+import { handoffReady } from './utils/handoff'
+import { useHandoff } from './composables/useHandoff'
 import {
   githubUnavailableMessage,
   selectProjects,
@@ -14,6 +16,28 @@ const projects = useProjectsStore()
 const searchQuery = ref('')
 const activeFilter = ref<ProjectFilter>('all')
 const sortBy = ref<ProjectSort>('health')
+const handoff = useHandoff()
+const handoffDialog = ref<HTMLDialogElement | null>(null)
+const canHandoff = computed(() => handoffReady(projects.status, projects.githubStatus, projects.healthStatus))
+
+async function openHandoff(repositoryId: string): Promise<void> {
+  if (!canHandoff.value) return
+  const project = allProjects.value.find(project => project.id === repositoryId)
+  if (!project) return
+  handoff.open({ project, github: githubFor(repositoryId) ?? null, health: healthFor(repositoryId) ?? null,
+    generatedAt: new Date().toISOString(), localObservedAt: projects.lastUpdatedAt?.toISOString() ?? null })
+  await nextTick()
+  if (handoff.preview.value) handoffDialog.value?.showModal()
+}
+
+function closeHandoff(): void {
+  handoffDialog.value?.close()
+  handoff.close()
+}
+
+function copyHandoff(): void {
+  void handoff.copy(text => navigator.clipboard.writeText(text))
+}
 
 const allProjects = computed(() => projects.discovery?.projects ?? [])
 const githubByRepositoryId = computed(() => new Map(
@@ -612,6 +636,13 @@ watch(
               <p class="mt-3 truncate border-t border-line/60 pt-3 font-mono text-xs text-muted" :title="project.path">
                 {{ project.path }}
               </p>
+              <div class="mt-3 flex flex-wrap items-center gap-2">
+                <button type="button" class="min-h-10 rounded-lg border border-line px-3 text-xs text-ink hover:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:opacity-50"
+                  :disabled="!canHandoff" :aria-label="`Codex Handoff for ${project.name}`" @click="openHandoff(project.id)">
+                  Codex Handoff
+                </button>
+                <span class="text-xs text-muted">{{ canHandoff ? 'Preview and copy' : 'Waiting for current snapshot...' }}</span>
+              </div>
             </li>
           </ul>
 
@@ -644,5 +675,24 @@ watch(
         </section>
       </div>
     </main>
+    <dialog ref="handoffDialog" aria-labelledby="handoff-title" aria-describedby="handoff-description"
+      class="m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-3xl overflow-y-auto rounded-xl border border-line bg-[#0d1218] p-5 text-ink shadow-panel backdrop:bg-black/70"
+      @cancel.prevent="closeHandoff">
+      <template v-if="handoff.preview.value">
+        <div class="flex items-start justify-between gap-3">
+          <h2 id="handoff-title" class="min-w-0 break-words text-lg font-semibold">Codex Handoff · {{ handoff.preview.value.name }}</h2>
+          <button autofocus type="button" class="min-h-10 shrink-0 rounded-lg border border-line px-3 text-sm focus:ring-2 focus:ring-accent" @click="closeHandoff">Close</button>
+        </div>
+        <p id="handoff-description" class="mt-2 text-xs text-muted">Review this captured snapshot, then copy it into a new Codex task. Nothing is sent automatically.</p>
+        <label for="handoff-preview" class="mt-4 block text-xs text-muted">Prompt preview</label>
+        <textarea id="handoff-preview" readonly :value="handoff.preview.value.text"
+          class="mt-2 h-[50dvh] w-full min-w-0 resize-y rounded-lg border border-line bg-black/20 p-3 font-mono text-xs leading-6 focus:outline-none focus:ring-2 focus:ring-accent/40" />
+        <div class="mt-3 flex flex-wrap items-center gap-3">
+          <button type="button" class="min-h-10 rounded-lg border border-accent/30 bg-accent/10 px-4 text-sm text-accent focus:ring-2 focus:ring-accent disabled:opacity-50"
+            :disabled="handoff.copyStatus.value === 'copying'" @click="copyHandoff">Copy prompt</button>
+          <p role="status" aria-live="polite" class="text-xs text-muted">{{ handoff.copyStatus.value === 'copied' ? 'Copied' : handoff.copyStatus.value === 'failed' ? 'Copy failed. Select the preview text and copy manually.' : handoff.copyStatus.value === 'copying' ? 'Copying...' : '' }}</p>
+        </div>
+      </template>
+    </dialog>
   </div>
 </template>

@@ -69,6 +69,10 @@ Dashboard와 Local Agent는 분리한다. Dashboard는 운영체제 정보를 �
 - API에는 PID, parent PID, 안전한 executable 이름, LISTEN port만 제공한다. raw command line은 matching에만 사용하고 응답이나 로그에 포함하지 않는다.
 - localhost URL은 project와 연결된 Nuxt/Vite 등 web runtime의 loopback 또는 wildcard LISTEN port에만 만든다.
 
+## Codex Handoff V1
+
+Codex Handoff V1은 Dashboard의 pure formatter가 기존 store metadata만 조합한다. 새 endpoint나 수집 명령 없이 Local/GitHub/Health 로딩 완료 후 생성하며, 최종 unavailable도 그대로 표현한다. Preview는 선택 순간의 문자열로 고정하고 Clipboard API 실패 시 수동 복사를 지원한다.
+
 ## Future direction
 
 ```text

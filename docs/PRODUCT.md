@@ -49,3 +49,7 @@
 - issue 목록, primary reason, source availability와 freshness로 판정 근거를 설명한다.
 - remote metadata가 없거나 오래되어 정상 판정을 신뢰할 수 없으면 프로젝트 실패로 과장하지 않고 `unknown`과 coverage reason을 표시한다.
 - runtime stopped, open PR 자체, CI none, GitHub 미지원, local/remote SHA 차이 자체는 issue가 아니다.
+
+## Codex Handoff V1
+
+프로젝트 카드의 Codex Handoff는 현재 수집된 metadata로 한국어 prompt를 생성한다. 사용자가 preview를 확인한 뒤 직접 복사하며 자동 전송하지 않는다. 갱신 중에는 생성할 수 없고, 열린 preview는 생성 당시 내용으로 고정된다.

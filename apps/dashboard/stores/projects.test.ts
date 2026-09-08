@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { handoffReady } from '../utils/handoff'
+import type { ProjectLoadStatus } from './projects'
 import type {
   GitHubOverviewResponse,
   ProjectHealthOverviewResponse,
@@ -61,29 +63,37 @@ describe('projects store sequencing', () => {
       discovery: { value: ProjectOverviewResponse | null }
       githubOverview: { value: GitHubOverviewResponse | null }
       healthOverview: { value: ProjectHealthOverviewResponse | null }
-      healthStatus: { value: string }
+      status: { value: ProjectLoadStatus }
+      githubStatus: { value: ProjectLoadStatus }
+      healthStatus: { value: ProjectLoadStatus }
       loadProjects: (force?: boolean) => Promise<void>
     }
+    const canHandoff = () => handoffReady(store.status.value, store.githubStatus.value, store.healthStatus.value)
 
     const firstLoad = store.loadProjects(true)
+    expect(canHandoff()).toBe(false)
     firstProjects.resolve(discovery('first'))
     await firstLoad
     expect(store.healthOverview.value).toBeNull()
     expect(store.healthStatus.value).toBe('loading')
+    expect(canHandoff()).toBe(false)
 
     const secondLoad = store.loadProjects(true)
     secondProjects.resolve(discovery('second'))
     await secondLoad
+    expect(canHandoff()).toBe(false)
     secondGitHub.resolve(github(2))
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/project-health', expect.anything()))
     secondHealth.resolve(health('2026-09-08T02:00:00Z'))
     await vi.waitFor(() => expect(store.healthStatus.value).toBe('ready'))
+    expect(canHandoff()).toBe(true)
 
     firstGitHub.resolve(github(1))
     await Promise.resolve()
     expect(store.discovery.value?.scanRoot).toBe('second')
     expect(store.githubOverview.value?.durationMs).toBe(2)
     expect(store.healthOverview.value?.evaluatedAt).toBe('2026-09-08T02:00:00Z')
+    expect(canHandoff()).toBe(true)
     expect(fetchMock.mock.calls.filter(([path]) => path === '/project-health')).toHaveLength(1)
   })
 })

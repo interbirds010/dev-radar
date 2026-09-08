@@ -9,5 +9,5 @@
 - **Batch 6 — Project Health (in progress):** 상태 신호의 요약과 변화 감지
   - **Batch 6A — Explainable Project Health V1 (complete):** 명시적 issue/severity, source coverage, Health filter/sort
   - **Batch 6B — Snapshot / Change Detection (pending):** 이전 상태 저장, history와 의미 있는 상태 변화 감지의 필요성 검증 및 구현
-- **Batch 7 — Codex Handoff:** 현재 작업 문맥 전달
+- **Batch 7A — Codex Handoff Prompt V1 (complete):** 현재 metadata 기반 한국어 prompt preview와 수동 copy. 후속 확장은 실제 사용 후 판단한다.
 - **Batch 8+ — Cloud / Account / Team / SaaS:** 로컬 제품 검증 후 확장 여부 검토
