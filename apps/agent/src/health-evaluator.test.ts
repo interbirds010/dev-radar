@@ -59,7 +59,6 @@ describe('project health evaluator', () => {
     { name: 'tracking behind', expected: ['local_tracking_behind', 'medium'], project: local({ git: { ...local().git, upstream: { name: 'origin/main', ahead: 0, behind: 3 } } }), remote: github() },
     { name: 'Git unavailable', expected: ['local_git_unavailable', 'medium'], project: local({ git: { ...local().git, available: false, workingTree: null, error: 'unavailable' } }), remote: github({ status: 'unsupported', authenticated: null, repository: null, remote: null, pullRequests: null, ci: null, fetchedAt: null }) },
     { name: 'runtime unknown', expected: ['runtime_unknown', 'medium'], project: local({ runtime: { ...local().runtime, status: 'unknown', error: 'timeout' } }), remote: github() },
-    { name: 'dirty tree', expected: ['working_tree_dirty', 'low'], project: local({ git: { ...local().git, workingTree: { clean: false, staged: 1, modified: 2, untracked: 0, conflicted: 0 } } }), remote: github() },
   ] as const
 
   for (const testCase of issueCases) {
@@ -96,6 +95,37 @@ describe('project health evaluator', () => {
     expect(first.primaryReason).toBe(first.issues[0]?.reason)
   })
 
+  it('keeps a dirty-only working tree healthy because Changes already carries that information', () => {
+    const project = local({
+      git: { ...local().git, workingTree: { clean: false, staged: 1, modified: 2, untracked: 0, conflicted: 0 } },
+    })
+    const result = evaluateProjectHealth(project, github(), { evaluatedAt })
+    expect(result.status).toBe('healthy')
+    expect(result.issues).toEqual([])
+    expect(result.primaryReason).toBe('No actionable issues detected.')
+  })
+
+  it('keeps dirty metadata as a supporting LOW issue beside failing CI', () => {
+    const project = local({
+      git: { ...local().git, workingTree: { clean: false, staged: 0, modified: 1, untracked: 0, conflicted: 0 } },
+    })
+    const remote = github({
+      ci: { status: 'failing', conclusion: 'failure', workflowName: 'CI', updatedAt: '2026-09-08T11:00:00Z' },
+    })
+    const result = evaluateProjectHealth(project, remote, { evaluatedAt })
+    expect(result.status).toBe('attention')
+    expect(result.issues.map(({ code }) => code)).toEqual(['github_ci_failing', 'working_tree_dirty'])
+  })
+
+  it('keeps conflict primary without duplicating it as a dirty issue', () => {
+    const project = local({
+      git: { ...local().git, workingTree: { clean: false, staged: 1, modified: 0, untracked: 0, conflicted: 1 } },
+    })
+    const result = evaluateProjectHealth(project, github(), { evaluatedAt })
+    expect(result.status).toBe('attention')
+    expect(result.issues.map(({ code }) => code)).toEqual(['git_conflict'])
+  })
+
   const neutralCases = [
     ['runtime stopped', local(), github()],
     ['open PR only', local(), github({ pullRequests: { openCount: 3, reviewRequestedCount: 0, items: [] } })],
@@ -112,12 +142,12 @@ describe('project health evaluator', () => {
     })
   }
 
-  it('keeps a local issue when GitHub is unavailable', () => {
-    const project = local({ git: { ...local().git, workingTree: { clean: false, staged: 0, modified: 1, untracked: 0, conflicted: 0 } } })
+  it('keeps a local actionable issue when GitHub is unavailable', () => {
+    const project = local({ git: { ...local().git, upstream: { name: 'origin/main', ahead: 0, behind: 2 } } })
     const remote = github({ status: 'timeout', authenticated: null, repository: null, remote: null, pullRequests: null, ci: null, fetchedAt: null })
     const result = evaluateProjectHealth(project, remote, { evaluatedAt })
     expect(result.status).toBe('attention')
-    expect(result.issues.map(({ code }) => code)).toEqual(['working_tree_dirty'])
+    expect(result.issues.map(({ code }) => code)).toEqual(['local_tracking_behind'])
     expect(result.coverage.find(({ source }) => source === 'github')?.status).toBe('unavailable')
   })
 

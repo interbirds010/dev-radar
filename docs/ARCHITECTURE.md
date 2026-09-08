@@ -53,7 +53,7 @@ Dashboard와 Local Agent는 분리한다. Dashboard는 운영체제 정보를 �
 ## Explainable project health
 
 - `/project-health`는 기존 Local Git, Runtime, GitHub 결과를 읽어 프로젝트별 `healthy`, `attention`, `unknown` 상태와 설명 가능한 issue 목록을 만든다.
-- health evaluator는 임의 점수 대신 고정된 severity와 priority 규칙을 사용한다. conflict, failing CI, review request, local tracking behind, inspector unavailable, dirty working tree만 actionable issue로 취급한다.
+- health evaluator는 임의 점수 대신 고정된 severity와 priority 규칙을 사용한다. conflict, failing CI, review request, local tracking behind, inspector unavailable를 actionable issue로 취급한다. dirty working tree는 다른 issue가 있을 때만 보조 정보로 포함한다.
 - issue가 있으면 불완전한 provider coverage보다 우선해 `attention`으로 표시한다. issue가 없고 GitHub repository의 remote coverage가 unavailable, stale, partial이면 `unknown`으로 표시한다.
 - GitHub를 지원하지 않는 local repository는 GitHub coverage를 `unsupported`로 기록하고 Local Git/Runtime만으로 평가한다.
 - stale 기준은 GitHub metadata 수집 시각에서 120초다. 숫자 confidence, history, anomaly model은 사용하지 않는다.

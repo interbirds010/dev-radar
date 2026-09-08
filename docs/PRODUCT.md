@@ -30,7 +30,7 @@
 - 이름, 경로, branch, remote URL로 프로젝트를 검색한다.
 - Health 상태, 실행 중, working tree 변경으로 필터링한다.
 - 프로젝트별 HEALTH 영역에서 `healthy`, `attention`, `unknown`과 가장 중요한 조치 이유를 먼저 보여준다.
-- conflict, failing CI, review request, local tracking behind, Git/runtime 검사 실패, dirty working tree를 고정 severity의 actionable issue로 취급한다.
+- conflict, failing CI, review request, local tracking behind, Git/runtime 검사 실패를 actionable issue로 취급한다. 일반적인 dirty working tree는 Changes로 보여주며 단독으로 Health 경고를 만들지 않는다.
 - Health 우선순위, 최근 commit, 이름 기준 정렬을 지원한다.
 - 마지막 갱신 시각과 각 inspector의 수집 시간을 표시한다.
 - 검색 결과 없음, agent 연결 끊김, 로딩, repository 없음 상태를 구분한다.

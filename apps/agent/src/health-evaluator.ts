@@ -86,7 +86,7 @@ function collectIssues(project: ProjectOverview, github: GitHubSummary): Project
     issues.push(issue('runtime_unknown', 'medium', 500, 'runtime', 'Runtime status unknown',
       'DevRadar could not determine whether this project has a matching local process.'))
   }
-  if (tree && !tree.clean && conflicted === 0) {
+  if (tree && !tree.clean && conflicted === 0 && issues.some(({ severity }) => severity !== 'low')) {
     const changeCount = tree.staged + tree.modified + tree.untracked
     issues.push(issue('working_tree_dirty', 'low', 100, 'local-git', 'Review local changes',
       `${changeCount} working tree ${changeCount === 1 ? 'change is' : 'changes are'} not committed.`))

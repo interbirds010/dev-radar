@@ -117,7 +117,7 @@ function health(
 
 const healthByRepositoryId = new Map([
   ['running', health('running', 'healthy')],
-  ['dirty', health('dirty', 'attention', 900)],
+  ['dirty', health('dirty', 'healthy')],
   ['behind', health('behind', 'attention', 600)],
 ])
 
@@ -127,7 +127,7 @@ describe('project overview', () => {
       total: 3,
       running: 1,
       changes: 1,
-      attention: 2,
+      attention: 1,
       listeningPorts: 1,
     })
   })
@@ -142,14 +142,14 @@ describe('project overview', () => {
     expect(selectProjects(projects, { search: 'github.com/example' })).toEqual([dirty])
     expect(selectProjects(projects, { filter: 'running' })).toEqual([running])
     expect(selectProjects(projects, { filter: 'changes' })).toEqual([dirty])
-    expect(selectProjects(projects, { filter: 'attention', health: healthByRepositoryId })).toEqual([dirty, behind])
-    expect(selectProjects(projects, { filter: 'healthy', health: healthByRepositoryId })).toEqual([running])
+    expect(selectProjects(projects, { filter: 'attention', health: healthByRepositoryId })).toEqual([behind])
+    expect(selectProjects(projects, { filter: 'healthy', health: healthByRepositoryId })).toEqual([dirty, running])
     expect(selectProjects(projects, { filter: 'unknown', health: healthByRepositoryId })).toEqual([])
   })
 
   it('supports attention, name, and recent sorting', () => {
     const projects = [running, behind, dirty]
-    expect(selectProjects(projects, { health: healthByRepositoryId }).map(({ id }) => id)).toEqual(['dirty', 'behind', 'running'])
+    expect(selectProjects(projects, { health: healthByRepositoryId }).map(({ id }) => id)).toEqual(['behind', 'dirty', 'running'])
     expect(selectProjects(projects, { sort: 'name' }).map(({ id }) => id)).toEqual(['dirty', 'running', 'behind'])
     expect(selectProjects(projects, { sort: 'recent' }).map(({ id }) => id)).toEqual(['behind', 'dirty', 'running'])
   })
@@ -165,8 +165,8 @@ describe('project overview', () => {
 
   it('uses evaluated health for filtering and sorting without changing local identity', () => {
     const projects = [running, dirty, behind]
-    expect(selectProjects(projects, { filter: 'attention', health: healthByRepositoryId }).map(({ id }) => id)).toEqual(['dirty', 'behind'])
-    expect(selectProjects(projects, { sort: 'health', health: healthByRepositoryId }).map(({ id }) => id)).toEqual(['dirty', 'behind', 'running'])
+    expect(selectProjects(projects, { filter: 'attention', health: healthByRepositoryId }).map(({ id }) => id)).toEqual(['behind'])
+    expect(selectProjects(projects, { sort: 'health', health: healthByRepositoryId }).map(({ id }) => id)).toEqual(['behind', 'dirty', 'running'])
   })
 
   it('keeps GitHub failure copy isolated from local status', () => {

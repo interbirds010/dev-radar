@@ -16,60 +16,75 @@ export const useProjectsStore = defineStore('projects', () => {
   const healthOverview = ref<ProjectHealthOverviewResponse | null>(null)
   const lastUpdatedAt = ref<Date | null>(null)
   const githubUpdatedAt = ref<Date | null>(null)
+  let loadGeneration = 0
 
   async function loadProjects(force = false): Promise<void> {
+    const generation = ++loadGeneration
     status.value = 'loading'
 
     try {
-      discovery.value = await $fetch<ProjectOverviewResponse>('/projects', {
+      const nextDiscovery = await $fetch<ProjectOverviewResponse>('/projects', {
         baseURL: config.public.agentBaseUrl,
         query: force ? { refresh: '1' } : undefined,
         retry: 0,
         timeout: 15_000,
       })
+      if (generation !== loadGeneration) return
+      discovery.value = nextDiscovery
       status.value = 'ready'
       lastUpdatedAt.value = new Date()
+      healthOverview.value = null
       healthStatus.value = 'loading'
-      void loadGitHub(force).then(() => loadHealth())
+      void loadGitHub(force, generation).then(() => loadHealth(generation))
     } catch {
+      if (generation !== loadGeneration) return
       discovery.value = null
       status.value = 'unavailable'
     }
   }
 
-  async function loadHealth(): Promise<void> {
+  async function loadHealth(generation = loadGeneration): Promise<void> {
+    if (generation !== loadGeneration) return
     healthStatus.value = 'loading'
     try {
-      healthOverview.value = await $fetch<ProjectHealthOverviewResponse>('/project-health', {
+      const nextHealth = await $fetch<ProjectHealthOverviewResponse>('/project-health', {
         baseURL: config.public.agentBaseUrl,
         retry: 0,
         timeout: 30_000,
       })
+      if (generation !== loadGeneration) return
+      healthOverview.value = nextHealth
       healthStatus.value = 'ready'
     } catch {
+      if (generation !== loadGeneration) return
       healthOverview.value = null
       healthStatus.value = 'unavailable'
     }
   }
 
-  async function loadGitHub(force = false): Promise<void> {
+  async function loadGitHub(force = false, generation = loadGeneration): Promise<void> {
+    if (generation !== loadGeneration) return
     githubStatus.value = 'loading'
     try {
-      githubOverview.value = await $fetch<GitHubOverviewResponse>('/github-overview', {
+      const nextGitHub = await $fetch<GitHubOverviewResponse>('/github-overview', {
         baseURL: config.public.agentBaseUrl,
         query: force ? { refresh: '1' } : undefined,
         retry: 0,
         timeout: 30_000,
       })
+      if (generation !== loadGeneration) return
+      githubOverview.value = nextGitHub
       githubStatus.value = 'ready'
       githubUpdatedAt.value = new Date()
     } catch {
+      if (generation !== loadGeneration) return
       githubOverview.value = null
       githubStatus.value = 'unavailable'
     }
   }
 
   function markUnavailable(): void {
+    loadGeneration += 1
     discovery.value = null
     githubOverview.value = null
     healthOverview.value = null
