@@ -156,9 +156,14 @@ export function normalizeInput(input: WorkContextSaveInput): WorkContextSaveInpu
   return {
     currentFocus: normalizeText(input.currentFocus, WORK_CONTEXT_LIMITS.currentFocus, true),
     actions,
-    blocker: normalizeText(input.blocker, WORK_CONTEXT_LIMITS.blocker, true),
+    blocker: normalizeBlocker(input.blocker),
     notes: normalizeText(input.notes, WORK_CONTEXT_LIMITS.notes, true),
   }
+}
+
+function normalizeBlocker(value: string | null): string | null {
+  const normalized = normalizeText(value, WORK_CONTEXT_LIMITS.blocker, true)
+  return normalized === '없음' ? null : normalized
 }
 
 function normalizeText(value: string | null, maximum: number, optional: boolean): string | null {

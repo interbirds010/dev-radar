@@ -22,6 +22,9 @@ describe('Work Context editor', () => {
     expect(context.actions[0]!.completed).toBe(false)
     editor.removeAction('old')
     expect(editor.draft.value.actions.map(action => action.id)).toEqual(['new-action'])
+    editor.draft.value.blocker = 'Waiting for a decision'
+    editor.clearBlocker()
+    expect(editor.draft.value.blocker).toBeNull()
   })
 
   it('resets after save and close/reopen while preserving a failed draft', () => {

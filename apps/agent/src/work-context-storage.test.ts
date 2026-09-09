@@ -46,6 +46,16 @@ describe('Work Context storage', () => {
     expect(await storage.get('repo_a')).toBeNull()
   })
 
+  it('normalizes only the exact trimmed no-blocker value', async () => {
+    const storage = createWorkContextStorage({ dataDirectory: await temporaryDirectory() })
+    expect((await storage.save('repo_a', { ...input(), blocker: null })).blocker).toBeNull()
+    expect((await storage.save('repo_a', { ...input(), blocker: '   ' })).blocker).toBeNull()
+    expect((await storage.save('repo_a', { ...input(), blocker: '  없음  ' })).blocker).toBeNull()
+    expect((await storage.save('repo_a', { ...input(), blocker: '현재 blocker 없음 확인 필요' })).blocker)
+      .toBe('현재 blocker 없음 확인 필요')
+    expect((await storage.save('repo_a', { ...input(), blocker: '없어요' })).blocker).toBe('없어요')
+  })
+
   it('serializes concurrent saves without corrupting the file', async () => {
     let tick = 0
     const storage = createWorkContextStorage({ dataDirectory: await temporaryDirectory(), now: () => new Date(1_700_000_000_000 + tick++), createId: () => `temp-${tick}` })

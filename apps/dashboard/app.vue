@@ -1076,8 +1076,11 @@ watch(
           </p>
         </fieldset>
 
-        <label for="work-blocker" class="mt-5 block text-xs font-medium text-ink">막힌 점 <span class="font-normal text-muted">· 사용자 작성, 자동 감지 아님</span></label>
-        <p class="mt-1 text-xs text-muted">진행을 막고 있는 문제나 확인할 것</p>
+        <div class="mt-5 flex items-center justify-between gap-3">
+          <label for="work-blocker" class="block text-xs font-medium text-ink">막힌 점 <span class="font-normal text-muted">· 사용자 작성, 자동 감지 아님</span></label>
+          <button v-if="editor.draft.value.blocker" type="button" class="shrink-0 rounded-md px-2 py-1 text-xs text-muted hover:text-ink focus:ring-2 focus:ring-accent" @click="editor.clearBlocker">비우기</button>
+        </div>
+        <p class="mt-1 text-xs text-muted">진행을 막고 있는 문제가 있을 때만 작성하세요. 없다면 비워두세요.</p>
         <textarea id="work-blocker" v-model="editor.draft.value.blocker" :maxlength="WORK_CONTEXT_LIMITS.blocker" rows="2"
           placeholder="예: API 응답 형식 확인 필요" class="mt-2 w-full resize-y rounded-lg border border-line bg-black/20 p-3 text-sm focus:outline-none focus:ring-2 focus:ring-accent/40" />
 

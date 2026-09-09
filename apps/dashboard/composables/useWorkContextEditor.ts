@@ -31,6 +31,9 @@ export function useWorkContextEditor(createId: () => string = () => crypto.rando
   function removeAction(id: string): void {
     draft.value.actions = draft.value.actions.filter(action => action.id !== id)
   }
+  function clearBlocker(): void {
+    draft.value.blocker = null
+  }
   function saved(context: WorkContext): void {
     draft.value = fromContext(context)
     baseline.value = JSON.stringify(draft.value)
@@ -42,5 +45,5 @@ export function useWorkContextEditor(createId: () => string = () => crypto.rando
     baseline.value = JSON.stringify(draft.value)
     saveStatus.value = 'idle'
   }
-  return { project, draft, saveStatus, isDirty, open, addAction, removeAction, saved, close }
+  return { project, draft, saveStatus, isDirty, open, addAction, removeAction, clearBlocker, saved, close }
 }
