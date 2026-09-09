@@ -17,6 +17,7 @@ import {
   DISCOVERY_SCAN_ROOT,
   GIT_COMMAND_TIMEOUT_MS,
   GIT_INSPECTION_CONCURRENCY,
+  GIT_REVERT_COMMAND_TIMEOUT_MS,
   GIT_STATUS_CACHE_TTL_MS,
   GITHUB_COMMAND_TIMEOUT_MS,
   GITHUB_INSPECTION_CONCURRENCY,
@@ -43,6 +44,7 @@ import { inspectProjectIdentity } from './project-identity.js'
 import { createRecentCommitsInspector, type RecentCommitsInspector } from './recent-commits.js'
 import { createSeenStateStorage, SeenStateStorageError, type SeenStateStorage } from './seen-state-storage.js'
 import { createQuickActionService, QuickActionError, type QuickActionService } from './quick-action.js'
+import { createSafeGitRevertService, SafeGitRevertError, type SafeGitRevertService } from './safe-git-revert.js'
 
 export interface AgentAppOptions {
   projectDiscovery?: ProjectDiscoveryService
@@ -55,6 +57,7 @@ export interface AgentAppOptions {
   recentCommits?: RecentCommitsInspector
   seenStates?: SeenStateStorage
   quickActions?: QuickActionService
+  safeGitRevert?: SafeGitRevertService
 }
 
 export function createAgentApp(options: AgentAppOptions = {}): Koa {
@@ -88,6 +91,7 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
   const recentCommits = options.recentCommits ?? createRecentCommitsInspector(gitAdapter)
   const seenStates = options.seenStates ?? createSeenStateStorage({ dataDirectory: WORK_CONTEXT_DATA_DIR, now })
   const quickActions = options.quickActions ?? createQuickActionService()
+  const safeGitRevert = options.safeGitRevert ?? createSafeGitRevertService(createGitAdapter({ timeoutMs: GIT_REVERT_COMMAND_TIMEOUT_MS }))
   app.use(
     cors({
       origin: (context) => {
@@ -266,6 +270,38 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
       return
     }
 
+    const revertPreviewMatch = context.path.match(/^\/projects\/([^/]+)\/git\/revert-preview\/([^/]+)$/)
+    if (context.method === 'GET' && revertPreviewMatch) {
+      const projectId = decodeURIComponent(revertPreviewMatch[1]!)
+      const targetCommitSha = decodeURIComponent(revertPreviewMatch[2]!)
+      const discovery = await projectDiscovery.getProjects()
+      const project = discovery.projects.find(item => item.id === projectId)
+      if (!project) {
+        context.status = 404
+        context.body = { error: { code: 'project_not_found', message: 'Project not found' } }
+        return
+      }
+      context.status = 200
+      context.body = await safeGitRevert.preview(project, targetCommitSha)
+      return
+    }
+
+    const revertExecuteMatch = context.path.match(/^\/projects\/([^/]+)\/git\/revert$/)
+    if (context.method === 'POST' && revertExecuteMatch) {
+      const projectId = decodeURIComponent(revertExecuteMatch[1]!)
+      const input = parseGitRevertInput(await readJsonBody(context.req))
+      const discovery = await projectDiscovery.getProjects()
+      const project = discovery.projects.find(item => item.id === projectId)
+      if (!project) {
+        context.status = 404
+        context.body = { error: { code: 'project_not_found', message: 'Project not found' } }
+        return
+      }
+      context.status = 200
+      context.body = await safeGitRevert.execute(project, input.targetCommitSha, input.expectedHeadSha)
+      return
+    }
+
     const workContextMatch = context.path.match(/^\/work-contexts\/([^/]+)$/)
     if (workContextMatch) {
       const projectId = decodeURIComponent(workContextMatch[1]!)
@@ -321,6 +357,16 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
         context.body = { error: { code: 'invalid_request', message: 'Invalid request' } }
         return
       }
+      if (error instanceof SafeGitRevertError) {
+        context.status = error.code === 'invalid_commit_sha' ? 400 : 409
+        context.body = { error: { code: error.code, message: error.safeMessage } }
+        return
+      }
+      if ((error instanceof TypeError || error instanceof URIError) && context.path.includes('/git/revert')) {
+        context.status = 400
+        context.body = { error: { code: 'invalid_request', message: 'Invalid request' } }
+        return
+      }
       throw error
     }
   })
@@ -335,6 +381,15 @@ function parseProjectOpenAction(input: unknown): ProjectOpenAction {
   const action = (input as { action?: unknown }).action
   if (typeof action !== 'string' || !['vscode', 'folder', 'terminal', 'runtime-url', 'github'].includes(action)) throw new TypeError('Invalid action request')
   return action as ProjectOpenAction
+}
+
+function parseGitRevertInput(input: unknown): { targetCommitSha: string, expectedHeadSha: string } {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new TypeError('Invalid revert request')
+  const keys = Object.keys(input).sort()
+  if (keys.length !== 2 || keys[0] !== 'expectedHeadSha' || keys[1] !== 'targetCommitSha') throw new TypeError('Invalid revert request')
+  const { targetCommitSha, expectedHeadSha } = input as Record<string, unknown>
+  if (typeof targetCommitSha !== 'string' || typeof expectedHeadSha !== 'string') throw new TypeError('Invalid revert request')
+  return { targetCommitSha, expectedHeadSha }
 }
 
 async function readJsonBody(request: Koa.Request['req']): Promise<unknown> {

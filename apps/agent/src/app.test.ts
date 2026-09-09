@@ -1,10 +1,11 @@
 import request from 'supertest'
 import { describe, expect, it } from 'vitest'
-import type { GitHubOverviewResponse, GitStatusSummary, ProjectDiscoveryResponse, RuntimeSummary, SeenStateInput, SeenStateSnapshot, WorkContext } from '@dev-radar/shared'
+import type { GitHubOverviewResponse, GitRevertPreview, GitRevertSuccess, GitStatusSummary, ProjectDiscoveryResponse, RuntimeSummary, SeenStateInput, SeenStateSnapshot, WorkContext } from '@dev-radar/shared'
 import { createAgentApp } from './app.js'
 import { WorkContextStorageError, type WorkContextStorage } from './work-context-storage.js'
 import { SeenStateStorageError, type SeenStateStorage } from './seen-state-storage.js'
 import { QuickActionError, type QuickActionInput, type QuickActionService } from './quick-action.js'
+import { SafeGitRevertError, type SafeGitRevertService } from './safe-git-revert.js'
 
 const projectsResponse: ProjectDiscoveryResponse = {
   scanRoot: 'C:\\Users\\dev\\Documents',
@@ -286,6 +287,64 @@ describe('DevRadar agent', () => {
     expect(response.status).toBe(409)
     expect(response.body).toEqual({ error: { code: 'action_unavailable', message: '터미널을 열 수 없습니다.' } })
     expect(JSON.stringify(response.body)).not.toContain('Users')
+  })
+
+  it('previews and executes a revert using only a discovered project and exact SHA fields', async () => {
+    const target = 'a'.repeat(40)
+    const head = 'b'.repeat(40)
+    const preview: GitRevertPreview = {
+      projectId: 'repo_123', projectName: 'DevRadar', branch: 'main', currentHeadSha: head, currentHeadShortSha: head.slice(0, 7),
+      targetCommitSha: target, targetCommitShortSha: target.slice(0, 7), targetCommitSubject: 'Target', targetCommitCommittedAt: '2026-09-09T00:00:00Z',
+      workingTreeClean: true, conflicted: 0, upstream: null, canRevert: true, blocker: null,
+    }
+    const success: GitRevertSuccess = { ok: true, revertedCommitSha: target, newHeadSha: 'c'.repeat(40), newHeadShortSha: 'ccccccc', newCommitSubject: 'Revert "Target"' }
+    const calls: string[][] = []
+    const safeGitRevert: SafeGitRevertService = {
+      preview: async (project, sha) => { calls.push(['preview', project.id, project.path, sha]); return preview },
+      execute: async (project, sha, expected) => { calls.push(['execute', project.id, project.path, sha, expected]); return success },
+    }
+    const app = createAgentApp({ projectDiscovery: { getProjects: async () => projectsResponse }, safeGitRevert }).callback()
+
+    const previewResponse = await request(app).get(`/projects/repo_123/git/revert-preview/${target}`)
+    const executeResponse = await request(app).post('/projects/repo_123/git/revert').send({ targetCommitSha: target, expectedHeadSha: head })
+    expect(previewResponse.body).toEqual(preview)
+    expect(executeResponse.body).toEqual(success)
+    expect(calls).toEqual([
+      ['preview', 'repo_123', 'C:\\Users\\dev\\Documents\\DevRadar', target],
+      ['execute', 'repo_123', 'C:\\Users\\dev\\Documents\\DevRadar', target, head],
+    ])
+    expect(JSON.stringify([previewResponse.body, executeResponse.body])).not.toMatch(/source|diff|Documents/i)
+  })
+
+  it('rejects unknown revert projects, malformed SHA and arbitrary execute controls', async () => {
+    let calls = 0
+    const safeGitRevert: SafeGitRevertService = {
+      preview: async () => { calls += 1; throw new SafeGitRevertError('invalid_commit_sha', '올바른 commit SHA가 아닙니다.') },
+      execute: async () => { calls += 1; throw new Error('must not execute') },
+    }
+    const app = createAgentApp({ projectDiscovery: { getProjects: async () => projectsResponse }, safeGitRevert }).callback()
+    expect((await request(app).get(`/projects/missing/git/revert-preview/${'a'.repeat(40)}`)).status).toBe(404)
+    expect((await request(app).get('/projects/repo_123/git/revert-preview/not-a-sha')).status).toBe(400)
+
+    const valid = { targetCommitSha: 'a'.repeat(40), expectedHeadSha: 'b'.repeat(40) }
+    for (const field of ['path', 'args', 'command', 'message', 'mainline', 'force', 'push', 'remote', 'branch']) {
+      const response = await request(app).post('/projects/repo_123/git/revert').send({ ...valid, [field]: 'untrusted' })
+      expect(response.status).toBe(400)
+      expect(response.body).toEqual({ error: { code: 'invalid_request', message: 'Invalid request' } })
+    }
+    expect(calls).toBe(1)
+  })
+
+  it('returns safe revert errors without raw command or repository paths', async () => {
+    const safeGitRevert: SafeGitRevertService = {
+      preview: async () => { throw new Error('not used') },
+      execute: async () => { throw new SafeGitRevertError('revert_abort_failed', 'Revert 중단 후 repository 복구를 확인하지 못했습니다. 직접 Git 상태를 확인하세요.') },
+    }
+    const response = await request(createAgentApp({ projectDiscovery: { getProjects: async () => projectsResponse }, safeGitRevert }).callback())
+      .post('/projects/repo_123/git/revert').send({ targetCommitSha: 'a'.repeat(40), expectedHeadSha: 'b'.repeat(40) })
+    expect(response.status).toBe(409)
+    expect(response.body.error.code).toBe('revert_abort_failed')
+    expect(JSON.stringify(response.body)).not.toMatch(/Users|git revert|--abort/i)
   })
 
   it('reads, saves, updates action state and deletes Work Context by project ID', async () => {

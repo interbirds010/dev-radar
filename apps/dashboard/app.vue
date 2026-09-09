@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { WORK_CONTEXT_LIMITS, type GitChangedFileSummary, type GitFileStatus, type GitHubSummary, type ProjectHealthSummary, type ProjectOverview, type SeenStateInput, type WorkContext } from '@dev-radar/shared'
+import { WORK_CONTEXT_LIMITS, type GitChangedFileSummary, type GitFileStatus, type GitHubSummary, type GitRevertBlocker, type ProjectHealthSummary, type ProjectOverview, type SeenStateInput, type WorkContext } from '@dev-radar/shared'
 import { handoffReady } from './utils/handoff'
 import { useHandoff } from './composables/useHandoff'
 import { useWorkContextEditor } from './composables/useWorkContextEditor'
 import { useRecentCommits } from './composables/useRecentCommits'
 import { useQuickActions } from './composables/useQuickActions'
+import { useSafeGitRevert } from './composables/useSafeGitRevert'
 import { buildPersonalWorkOverview } from './utils/work-overview'
 import { buildAttentionQueue, type AttentionQueueItem, type AttentionReasonSource } from './utils/attention-queue'
 import { buildSeenStateInput, compareSeenState, createSeenStateSession, type SeenStateSession as DetailSeenStateSession } from './utils/seen-state'
@@ -29,10 +30,12 @@ const workContextDialog = ref<HTMLDialogElement | null>(null)
 const changesDialog = ref<HTMLDialogElement | null>(null)
 const changesProject = ref<ProjectOverview | null>(null)
 const detailDialog = ref<HTMLDialogElement | null>(null)
+const revertDialog = ref<HTMLDialogElement | null>(null)
 const detailProjectId = ref<string | null>(null)
 const detailSeenSession = ref<DetailSeenStateSession | null>(null)
 const recentCommits = useRecentCommits()
 const quickActions = useQuickActions()
+const safeRevert = useSafeGitRevert()
 const editor = useWorkContextEditor()
 const canHandoff = computed(() => handoffReady(projects.status, projects.githubStatus, projects.healthStatus, workContexts.status))
 
@@ -161,7 +164,36 @@ function closeProjectDetail(): void {
   detailSeenSession.value = null
   recentCommits.reset()
   quickActions.reset()
+  safeRevert.reset()
   if (projectId && snapshot && seenStates.status !== 'unavailable') void seenStates.save(projectId, snapshot).catch(() => undefined)
+}
+
+async function openRevertPreview(projectId: string, targetCommitSha: string): Promise<void> {
+  safeRevert.reset()
+  await nextTick()
+  revertDialog.value?.showModal()
+  await safeRevert.load(projectId, targetCommitSha)
+}
+
+function closeRevertPreview(): void {
+  if (safeRevert.executeStatus.value === 'running') return
+  revertDialog.value?.close()
+  safeRevert.reset()
+}
+
+async function executeRevert(): Promise<void> {
+  const projectId = safeRevert.preview.value?.projectId
+  const result = await safeRevert.execute()
+  if (!result || !projectId) return
+  await projects.loadProjects(true)
+  await recentCommits.load(projectId)
+}
+
+function revertBlockerLabel(blocker: GitRevertBlocker): string {
+  if (blocker === 'operation_in_progress') return '다른 Git 작업이 진행 중입니다.'
+  if (blocker === 'detached_head') return 'Detached HEAD 상태입니다.'
+  if (blocker === 'git_conflict') return 'Git conflict가 남아 있습니다.'
+  return 'Working tree가 clean하지 않습니다.'
 }
 
 function runQuickAction(action: 'vscode' | 'folder' | 'terminal' | 'runtime-url' | 'github'): void {
@@ -1294,10 +1326,12 @@ watch(
               <div class="flex items-center justify-between gap-3"><h3 class="text-sm font-semibold">최근 Git 활동</h3><span class="font-mono text-[10px] uppercase text-slate-500">최대 5개</span></div>
               <p v-if="recentCommits.status.value === 'loading'" class="mt-3 animate-pulse text-xs text-muted">선택한 프로젝트의 commit metadata를 불러오는 중입니다...</p>
               <ol v-else-if="recentCommits.response.value?.status === 'available' && recentCommits.response.value.commits.length" class="mt-3 divide-y divide-line/70 rounded-lg border border-line/80">
-                <li v-for="commit in recentCommits.response.value.commits" :key="commit.sha" class="grid gap-1 px-3 py-3 sm:grid-cols-[5.5rem_4.5rem_minmax(0,1fr)] sm:items-baseline sm:gap-3">
+                <li v-for="commit in recentCommits.response.value.commits" :key="commit.sha" class="grid gap-1 px-3 py-3 sm:grid-cols-[5.5rem_4.5rem_minmax(0,1fr)_auto] sm:items-center sm:gap-3">
                   <time class="text-xs text-muted" :datetime="commit.committedAt">{{ relativeCommitTime(commit.committedAt) }}</time>
                   <span class="font-mono text-xs text-accent">{{ commit.shortSha }}</span>
                   <span class="min-w-0 break-words text-sm text-ink">{{ commit.subject }}</span>
+                  <button type="button" class="mt-2 min-h-8 justify-self-start rounded-md border border-rose-300/20 bg-rose-300/[0.04] px-2.5 text-[11px] text-rose-200 hover:bg-rose-300/[0.08] focus:ring-2 focus:ring-rose-300/30 sm:mt-0 sm:justify-self-end"
+                    :aria-label="`${commit.shortSha} ${commit.subject} 변경 되돌리기 Preview`" @click="openRevertPreview(detailProject.id, commit.sha)">이 커밋 변경 되돌리기</button>
                 </li>
               </ol>
               <p v-else-if="recentCommits.response.value?.status === 'available'" class="mt-3 rounded-lg border border-dashed border-line p-4 text-xs text-muted">최근 commit이 없습니다.</p>
@@ -1340,6 +1374,55 @@ watch(
           </div>
         </div>
       </template>
+    </dialog>
+    <dialog ref="revertDialog" aria-labelledby="revert-preview-title" aria-describedby="revert-preview-description"
+      class="m-auto max-h-[92dvh] w-[calc(100%_-_1rem)] max-w-2xl overflow-y-auto rounded-xl border border-rose-300/20 bg-[#0d1218] p-4 text-ink shadow-panel backdrop:bg-black/80 sm:w-[calc(100%_-_2rem)] sm:p-6"
+      @cancel.prevent="closeRevertPreview">
+      <header class="flex items-start justify-between gap-3 border-b border-line pb-4">
+        <div class="min-w-0">
+          <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-rose-200">Safe Git revert</p>
+          <h2 id="revert-preview-title" class="mt-1 text-lg font-semibold">새 revert commit 생성</h2>
+        </div>
+        <button autofocus type="button" class="min-h-10 shrink-0 rounded-lg border border-line px-3 text-sm focus:ring-2 focus:ring-accent disabled:opacity-50" :disabled="safeRevert.executeStatus.value === 'running'" @click="closeRevertPreview">취소</button>
+      </header>
+      <p id="revert-preview-description" class="mt-4 rounded-lg border border-amber-300/20 bg-amber-300/[0.06] p-3 text-sm leading-6 text-amber-100">
+        기존 커밋을 삭제하지 않습니다.<br>선택한 커밋의 변경을 되돌리는 새 커밋을 생성합니다.
+      </p>
+
+      <div v-if="safeRevert.previewStatus.value === 'loading'" class="my-8 text-center text-sm text-muted" role="status">현재 repository 상태를 새로 확인하는 중입니다...</div>
+      <div v-else-if="safeRevert.preview.value" class="mt-4">
+        <dl class="grid gap-3 rounded-xl border border-line bg-black/10 p-4 text-xs sm:grid-cols-2">
+          <div><dt class="text-muted">프로젝트</dt><dd class="mt-1 font-medium text-ink">{{ safeRevert.preview.value.projectName }}</dd></div>
+          <div><dt class="text-muted">현재 branch</dt><dd class="mt-1 font-mono text-ink">{{ safeRevert.preview.value.branch || '확인 불가' }}</dd></div>
+          <div><dt class="text-muted">현재 HEAD</dt><dd class="mt-1 font-mono text-ink">{{ safeRevert.preview.value.currentHeadShortSha }}</dd></div>
+          <div><dt class="text-muted">되돌릴 commit</dt><dd class="mt-1 font-mono text-rose-200">{{ safeRevert.preview.value.targetCommitShortSha }}</dd></div>
+          <div class="sm:col-span-2"><dt class="text-muted">Commit title</dt><dd class="mt-1 break-words text-ink">{{ safeRevert.preview.value.targetCommitSubject }}</dd></div>
+          <div><dt class="text-muted">Commit 시각</dt><dd class="mt-1 text-ink">{{ new Date(safeRevert.preview.value.targetCommitCommittedAt).toLocaleString('ko-KR') }}</dd></div>
+          <div><dt class="text-muted">Working tree</dt><dd class="mt-1" :class="safeRevert.preview.value.workingTreeClean ? 'text-accent' : 'text-rose-200'">{{ safeRevert.preview.value.workingTreeClean ? 'Clean' : '변경 있음' }}</dd></div>
+          <div><dt class="text-muted">Upstream</dt><dd class="mt-1 font-mono text-ink">{{ safeRevert.preview.value.upstream ? `ahead ${safeRevert.preview.value.upstream.ahead} · behind ${safeRevert.preview.value.upstream.behind}` : '연결 없음' }}</dd></div>
+          <div><dt class="text-muted">Git conflict</dt><dd class="mt-1 font-mono" :class="safeRevert.preview.value.conflicted ? 'text-rose-200' : 'text-accent'">{{ safeRevert.preview.value.conflicted }}개</dd></div>
+        </dl>
+
+        <p v-if="safeRevert.preview.value.blocker" class="mt-3 rounded-lg border border-rose-300/25 bg-rose-300/[0.07] p-3 text-sm text-rose-100" role="alert">
+          실행 차단 · {{ revertBlockerLabel(safeRevert.preview.value.blocker) }}
+        </p>
+        <div v-else-if="safeRevert.executeStatus.value !== 'succeeded'" class="mt-4 rounded-lg border border-line p-3">
+          <p class="text-xs leading-5 text-muted">실행 직전에 HEAD와 working tree를 다시 검사합니다. 충돌 시 자동 해결하지 않고 DevRadar가 시작한 revert만 중단하여 원래 상태 복구를 확인합니다.</p>
+        </div>
+
+        <div v-if="safeRevert.result.value" class="mt-4 rounded-xl border border-accent/25 bg-accent/[0.06] p-4" role="status">
+          <p class="font-semibold text-accent">되돌리기 완료</p>
+          <p class="mt-2 font-mono text-xs text-ink">{{ safeRevert.result.value.newHeadShortSha }} · {{ safeRevert.result.value.newCommitSubject }}</p>
+          <p class="mt-2 text-xs leading-5 text-muted">로컬에 revert commit이 생성되었습니다. GitHub에는 아직 push되지 않았습니다.</p>
+        </div>
+      </div>
+      <p v-if="safeRevert.errorMessage.value" class="mt-4 rounded-lg border border-rose-300/25 bg-rose-300/[0.07] p-3 text-sm text-rose-100" role="alert">{{ safeRevert.errorMessage.value }}</p>
+
+      <footer class="mt-5 flex flex-wrap justify-end gap-2 border-t border-line pt-4">
+        <button type="button" class="min-h-10 rounded-lg border border-line px-4 text-sm text-ink focus:ring-2 focus:ring-accent disabled:opacity-50" :disabled="safeRevert.executeStatus.value === 'running'" @click="closeRevertPreview">{{ safeRevert.executeStatus.value === 'succeeded' ? '닫기' : '취소' }}</button>
+        <button v-if="safeRevert.executeStatus.value !== 'succeeded'" type="button" class="min-h-10 rounded-lg border border-rose-300/35 bg-rose-300/[0.09] px-4 text-sm font-medium text-rose-100 hover:bg-rose-300/[0.14] focus:ring-2 focus:ring-rose-300/40 disabled:cursor-not-allowed disabled:opacity-40"
+          :disabled="!safeRevert.preview.value?.canRevert || safeRevert.executeStatus.value === 'running'" @click="executeRevert">{{ safeRevert.executeStatus.value === 'running' ? '생성 중...' : '새 revert commit 생성' }}</button>
+      </footer>
     </dialog>
     <dialog ref="changesDialog" aria-labelledby="changes-title" aria-describedby="changes-description"
       class="m-auto max-h-[88dvh] w-[calc(100%_-_2rem)] max-w-2xl overflow-y-auto rounded-xl border border-line bg-[#0d1218] p-5 text-ink shadow-panel backdrop:bg-black/70"

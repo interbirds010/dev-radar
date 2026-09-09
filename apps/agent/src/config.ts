@@ -7,6 +7,7 @@ export const AGENT_VERSION = '0.1.0'
 export const DISCOVERY_MAX_DEPTH = readIntegerSetting('DEVRADAR_SCAN_MAX_DEPTH', 4, 1, 8)
 export const DISCOVERY_CACHE_TTL_MS = 15_000
 export const GIT_COMMAND_TIMEOUT_MS = 3_000
+export const GIT_REVERT_COMMAND_TIMEOUT_MS = 15_000
 export const GIT_INSPECTION_CONCURRENCY = 4
 export const GIT_STATUS_CACHE_TTL_MS = 4_000
 export const GITHUB_COMMAND_TIMEOUT_MS = 8_000

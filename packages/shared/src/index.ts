@@ -98,6 +98,37 @@ export interface ProjectOpenActionResponse {
   action: ProjectOpenAction
 }
 
+export type GitRevertBlocker =
+  | 'dirty_working_tree'
+  | 'git_conflict'
+  | 'detached_head'
+  | 'operation_in_progress'
+
+export interface GitRevertPreview {
+  projectId: string
+  projectName: string
+  branch: string
+  currentHeadSha: string
+  currentHeadShortSha: string
+  targetCommitSha: string
+  targetCommitShortSha: string
+  targetCommitSubject: string
+  targetCommitCommittedAt: string
+  workingTreeClean: boolean
+  conflicted: number
+  upstream: GitUpstreamSummary | null
+  canRevert: boolean
+  blocker: GitRevertBlocker | null
+}
+
+export interface GitRevertSuccess {
+  ok: true
+  revertedCommitSha: string
+  newHeadSha: string
+  newHeadShortSha: string
+  newCommitSubject: string
+}
+
 export type GitHubAvailability =
   | 'available'
   | 'unavailable'
