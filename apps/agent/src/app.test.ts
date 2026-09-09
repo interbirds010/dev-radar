@@ -1,8 +1,9 @@
 import request from 'supertest'
 import { describe, expect, it } from 'vitest'
-import type { GitHubOverviewResponse, GitStatusSummary, ProjectDiscoveryResponse, RuntimeSummary, WorkContext } from '@dev-radar/shared'
+import type { GitHubOverviewResponse, GitStatusSummary, ProjectDiscoveryResponse, RuntimeSummary, SeenStateInput, SeenStateSnapshot, WorkContext } from '@dev-radar/shared'
 import { createAgentApp } from './app.js'
 import { WorkContextStorageError, type WorkContextStorage } from './work-context-storage.js'
+import { SeenStateStorageError, type SeenStateStorage } from './seen-state-storage.js'
 
 const projectsResponse: ProjectDiscoveryResponse = {
   scanRoot: 'C:\\Users\\dev\\Documents',
@@ -75,6 +76,21 @@ function workContextStorage(initial: WorkContext | null = null): WorkContextStor
     }),
     delete: async () => { const existed = current !== null; current = null; return existed },
   }
+}
+
+function seenStateStorage(initial: SeenStateSnapshot | null = null): SeenStateStorage {
+  let current = initial
+  return {
+    getAll: async () => ({ schemaVersion: 1, states: current ? [current] : [] }),
+    get: async () => current,
+    save: async (projectId, input) => (current = { projectId, seenAt: '2026-09-09T00:00:00.000Z', ...input }),
+  }
+}
+
+const seenStateInput: SeenStateInput = {
+  headSha: '1234567890abcdef', branch: 'main', workingTreeClean: true, changedFileCount: 0,
+  runtimeStatus: 'running', healthStatus: 'healthy', githubStatus: 'unsupported', ciStatus: null,
+  reviewRequestedCount: null, ahead: null, behind: null,
 }
 
 describe('DevRadar agent', () => {
@@ -228,6 +244,24 @@ describe('DevRadar agent', () => {
     expect((await request(app).get('/work-contexts/repo_123')).body).toEqual({ context: null })
   })
 
+  it('reads and saves seen baselines without polling endpoints changing them', async () => {
+    const storage = seenStateStorage()
+    let saves = 0
+    const originalSave = storage.save
+    storage.save = async (id, input) => { saves += 1; return originalSave(id, input) }
+    const app = createAgentApp({ projectDiscovery: { getProjects: async () => projectsResponse }, seenStates: storage }).callback()
+    expect((await request(app).get('/seen-states')).body).toEqual({ schemaVersion: 1, states: [] })
+    expect((await request(app).get('/projects')).status).toBe(200)
+    expect((await request(app).get('/project-health')).status).toBe(200)
+    expect(saves).toBe(0)
+    const saved = await request(app).put('/seen-states/repo_123').send(seenStateInput)
+    expect(saved.status).toBe(200)
+    expect(saved.body.state).toMatchObject({ projectId: 'repo_123', ...seenStateInput })
+    expect(saves).toBe(1)
+    expect((await request(app).get('/seen-states/repo_123')).body.state).toEqual(saved.body.state)
+    expect((await request(app).put('/seen-states/missing').send(seenStateInput)).status).toBe(404)
+  })
+
   it('keeps same-name projects separate and validates current discovery IDs', async () => {
     const storage = workContextStorage()
     const discovery = { ...projectsResponse, projects: [
@@ -256,6 +290,18 @@ describe('DevRadar agent', () => {
     const response = await request(createAgentApp({ projectDiscovery: { getProjects: async () => projectsResponse }, workContexts: unavailable }).callback()).get('/work-contexts')
     expect(response.status).toBe(503)
     expect(response.body).toEqual({ error: { code: 'storage_corrupt', message: 'Work Context storage is unavailable' } })
+    expect(JSON.stringify(response.body)).not.toContain('Users')
+  })
+
+  it('keeps seen state storage failures partial and path-free', async () => {
+    const unavailable: SeenStateStorage = {
+      getAll: async () => { throw new SeenStateStorageError('corrupt') },
+      get: async () => { throw new SeenStateStorageError('unavailable') },
+      save: async () => { throw new SeenStateStorageError('unavailable') },
+    }
+    const response = await request(createAgentApp({ projectDiscovery: { getProjects: async () => projectsResponse }, seenStates: unavailable }).callback()).get('/seen-states')
+    expect(response.status).toBe(503)
+    expect(response.body).toEqual({ error: { code: 'storage_corrupt', message: 'Seen state storage is unavailable' } })
     expect(JSON.stringify(response.body)).not.toContain('Users')
   })
 

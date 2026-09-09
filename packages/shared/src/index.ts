@@ -198,6 +198,32 @@ export interface ProjectHealthOverviewResponse {
   durationMs: number
 }
 
+export const SEEN_STATE_SCHEMA_VERSION = 1
+
+export interface SeenStateInput {
+  headSha: string | null
+  branch: string | null
+  workingTreeClean: boolean | null
+  changedFileCount: number | null
+  runtimeStatus: RuntimeSummary['status']
+  healthStatus: ProjectHealthStatus | null
+  githubStatus: GitHubAvailability | null
+  ciStatus: GitHubCiSummary['status'] | null
+  reviewRequestedCount: number | null
+  ahead: number | null
+  behind: number | null
+}
+
+export interface SeenStateSnapshot extends SeenStateInput {
+  projectId: string
+  seenAt: string
+}
+
+export interface SeenStateOverviewResponse {
+  schemaVersion: typeof SEEN_STATE_SCHEMA_VERSION
+  states: SeenStateSnapshot[]
+}
+
 export interface ProjectDiscoveryWarning {
   path: string
   code: string

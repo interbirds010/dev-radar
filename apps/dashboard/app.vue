@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { WORK_CONTEXT_LIMITS, type GitChangedFileSummary, type GitFileStatus, type GitHubSummary, type ProjectHealthSummary, type ProjectOverview, type WorkContext } from '@dev-radar/shared'
+import { WORK_CONTEXT_LIMITS, type GitChangedFileSummary, type GitFileStatus, type GitHubSummary, type ProjectHealthSummary, type ProjectOverview, type SeenStateInput, type WorkContext } from '@dev-radar/shared'
 import { handoffReady } from './utils/handoff'
 import { useHandoff } from './composables/useHandoff'
 import { useWorkContextEditor } from './composables/useWorkContextEditor'
 import { useRecentCommits } from './composables/useRecentCommits'
 import { buildPersonalWorkOverview } from './utils/work-overview'
+import { buildSeenStateInput, compareSeenState, createSeenStateSession, type SeenStateSession as DetailSeenStateSession } from './utils/seen-state'
 import {
   selectProjects,
   summarizeGitHub,
@@ -16,6 +17,7 @@ import {
 const agent = useAgentStore()
 const projects = useProjectsStore()
 const workContexts = useWorkContextsStore()
+const seenStates = useSeenStatesStore()
 const searchQuery = ref('')
 const activeFilter = ref<ProjectFilter>('all')
 const sortBy = ref<ProjectSort>('health')
@@ -26,6 +28,7 @@ const changesDialog = ref<HTMLDialogElement | null>(null)
 const changesProject = ref<ProjectOverview | null>(null)
 const detailDialog = ref<HTMLDialogElement | null>(null)
 const detailProjectId = ref<string | null>(null)
+const detailSeenSession = ref<DetailSeenStateSession | null>(null)
 const recentCommits = useRecentCommits()
 const editor = useWorkContextEditor()
 const canHandoff = computed(() => handoffReady(projects.status, projects.githubStatus, projects.healthStatus, workContexts.status))
@@ -60,6 +63,7 @@ const healthByRepositoryId = computed(() => new Map(
   (projects.healthOverview?.projects ?? []).map((summary) => [summary.repositoryId, summary]),
 ))
 const workContextByRepositoryId = computed(() => new Map(workContexts.contexts.map(context => [context.projectId, context])))
+const seenStateByRepositoryId = computed(() => new Map(seenStates.states.map(state => [state.projectId, state])))
 const workOverview = computed(() => buildPersonalWorkOverview(allProjects.value, workContexts.contexts, healthByRepositoryId.value))
 const workContextFormValid = computed(() => editor.draft.value.actions.length <= WORK_CONTEXT_LIMITS.actions
   && editor.draft.value.actions.every(action => action.text.trim().length > 0 && action.text.trim().length <= WORK_CONTEXT_LIMITS.actionText))
@@ -128,15 +132,36 @@ function closeChanges(): void {
 
 async function openProjectDetail(project: ProjectOverview): Promise<void> {
   detailProjectId.value = project.id
+  detailSeenSession.value = createSeenStateSession(
+    seenStateByRepositoryId.value.get(project.id) ?? null,
+    currentSeenState(project),
+  )
   void recentCommits.load(project.id)
   await nextTick()
   detailDialog.value?.showModal()
 }
 
 function closeProjectDetail(): void {
+  const projectId = detailProjectId.value
+  const snapshot = detailSeenSession.value?.current
   detailDialog.value?.close()
   detailProjectId.value = null
+  detailSeenSession.value = null
   recentCommits.reset()
+  if (projectId && snapshot && seenStates.status !== 'unavailable') void seenStates.save(projectId, snapshot).catch(() => undefined)
+}
+
+function currentSeenState(project: ProjectOverview): SeenStateInput {
+  return buildSeenStateInput(project, healthFor(project.id), githubFor(project.id))
+}
+
+function seenChangesFor(project: ProjectOverview) {
+  if (seenStates.status !== 'ready') return []
+  return compareSeenState(seenStateByRepositoryId.value.get(project.id) ?? null, currentSeenState(project))
+}
+
+function seenAtLabel(timestamp: string): string {
+  return new Date(timestamp).toLocaleString('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 
 function fileStatusLabel(status: GitFileStatus): string {
@@ -321,7 +346,7 @@ async function clearWorkContext(): Promise<void> {
 async function refreshAll(): Promise<void> {
   await agent.checkHealth()
   if (agent.status !== 'connected') return
-  await Promise.all([projects.loadProjects(true), workContexts.load()])
+  await Promise.all([projects.loadProjects(true), workContexts.load(), seenStates.load()])
 }
 
 function healthTone(health: ProjectHealthSummary | undefined): string {
@@ -421,10 +446,12 @@ watch(
     if (status === 'connected' && previousStatus !== 'connected') {
       void projects.loadProjects()
       void workContexts.load()
+      void seenStates.load()
     }
     if (status === 'disconnected') {
       projects.markUnavailable()
       workContexts.markUnavailable()
+      seenStates.markUnavailable()
     }
   },
 )
@@ -733,6 +760,14 @@ watch(
                 </div>
 
                 <div class="flex flex-wrap justify-start gap-2 sm:shrink-0 sm:justify-end">
+                  <span v-if="seenStates.status === 'ready' && seenChangesFor(project).length"
+                    class="rounded-full border border-sky-300/25 bg-sky-300/[0.08] px-2.5 py-1 text-xs font-medium text-sky-200">
+                    새 변화 {{ seenChangesFor(project).length }}
+                  </span>
+                  <span v-else-if="seenStates.status === 'ready' && !seenStateByRepositoryId.get(project.id)"
+                    class="rounded-full border border-line bg-white/[0.025] px-2.5 py-1 text-xs text-muted">
+                    첫 확인 전
+                  </span>
                   <span
                     class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium"
                     :class="project.runtime.status === 'running'
@@ -1074,6 +1109,24 @@ watch(
             <p class="mt-2 text-sm font-semibold">{{ githubFor(detailProject.id)?.status === 'available' ? ciLabel(githubFor(detailProject.id)!) : projects.githubStatus === 'loading' ? '확인 중' : '연결 없음' }}</p>
             <p class="mt-1 text-xs text-muted">{{ githubFor(detailProject.id)?.status === 'available' ? `열린 PR ${githubFor(detailProject.id)?.pullRequests?.openCount ?? 0} · 검토 필요 ${githubFor(detailProject.id)?.pullRequests?.reviewRequestedCount ?? 0}` : githubFor(detailProject.id) ? githubUnavailableMessageKo(githubFor(detailProject.id)!.status) : 'GitHub 정보를 확인할 수 없습니다.' }}</p>
           </div>
+        </section>
+
+        <section class="mt-4 rounded-xl border border-sky-300/20 bg-sky-300/[0.04] p-4" :aria-label="`${detailProject.name} 마지막 확인 이후`">
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 class="text-sm font-semibold text-ink">마지막 확인 이후</h3>
+            <time v-if="detailSeenSession?.baseline" class="font-mono text-[11px] text-slate-400" :datetime="detailSeenSession.baseline.seenAt">
+              마지막 확인 {{ seenAtLabel(detailSeenSession.baseline.seenAt) }}
+            </time>
+          </div>
+          <ul v-if="detailSeenSession?.baseline && detailSeenSession.changes.length" class="mt-3 grid gap-2 sm:grid-cols-2">
+            <li v-for="change in detailSeenSession.changes" :key="change.kind" class="rounded-lg border border-sky-300/15 bg-black/10 px-3 py-2 text-xs text-sky-100">
+              {{ change.label }}
+            </li>
+          </ul>
+          <p v-else-if="detailSeenSession?.baseline" class="mt-2 text-xs text-muted">마지막 확인 이후 감지된 변화가 없습니다.</p>
+          <p v-else-if="seenStates.status === 'ready'" class="mt-2 text-xs leading-5 text-muted">아직 비교 기준이 없습니다. 이 프로젝트를 확인하고 닫으면 다음부터 변경 사항을 비교합니다.</p>
+          <p v-else class="mt-2 text-xs leading-5 text-muted">마지막 확인 기준을 불러올 수 없습니다. 다른 프로젝트 상태는 계속 확인할 수 있습니다.</p>
+          <p class="mt-2 text-[11px] text-slate-500">이 화면에 표시된 비교 결과는 닫을 때까지 유지되며, 닫은 뒤 현재 상태가 새 기준으로 저장됩니다.</p>
         </section>
 
         <div class="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(20rem,0.8fr)]">

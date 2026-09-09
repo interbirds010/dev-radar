@@ -5,6 +5,7 @@ import type {
   GitHubOverviewResponse,
   ProjectHealthOverviewResponse,
   ProjectOverviewResponse,
+  SeenStateInput,
 } from '@dev-radar/shared'
 import {
   AGENT_VERSION,
@@ -37,6 +38,7 @@ import { createWorkContextStorage, WorkContextStorageError, type WorkContextStor
 import { parseWorkContextInput } from './work-context-validation.js'
 import { inspectProjectIdentity } from './project-identity.js'
 import { createRecentCommitsInspector, type RecentCommitsInspector } from './recent-commits.js'
+import { createSeenStateStorage, SeenStateStorageError, type SeenStateStorage } from './seen-state-storage.js'
 
 export interface AgentAppOptions {
   projectDiscovery?: ProjectDiscoveryService
@@ -47,6 +49,7 @@ export interface AgentAppOptions {
   workContexts?: WorkContextStorage
   projectIdentity?: typeof inspectProjectIdentity
   recentCommits?: RecentCommitsInspector
+  seenStates?: SeenStateStorage
 }
 
 export function createAgentApp(options: AgentAppOptions = {}): Koa {
@@ -78,6 +81,7 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
   const workContexts = options.workContexts ?? createWorkContextStorage({ dataDirectory: WORK_CONTEXT_DATA_DIR, now })
   const projectIdentity = options.projectIdentity ?? inspectProjectIdentity
   const recentCommits = options.recentCommits ?? createRecentCommitsInspector(gitAdapter)
+  const seenStates = options.seenStates ?? createSeenStateStorage({ dataDirectory: WORK_CONTEXT_DATA_DIR, now })
   app.use(
     cors({
       origin: (context) => {
@@ -185,6 +189,36 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
       return
     }
 
+    if (context.method === 'GET' && context.path === '/seen-states') {
+      const discovery = await projectDiscovery.getProjects()
+      const projectIds = new Set(discovery.projects.map(project => project.id))
+      const response = await seenStates.getAll()
+      context.status = 200
+      context.body = { ...response, states: response.states.filter(item => projectIds.has(item.projectId)) }
+      return
+    }
+
+    const seenStateMatch = context.path.match(/^\/seen-states\/([^/]+)$/)
+    if (seenStateMatch) {
+      const projectId = decodeURIComponent(seenStateMatch[1]!)
+      const discovery = await projectDiscovery.getProjects()
+      if (!discovery.projects.some(project => project.id === projectId)) {
+        context.status = 404
+        context.body = { error: { code: 'project_not_found', message: 'Project not found' } }
+        return
+      }
+      if (context.method === 'GET') {
+        context.status = 200
+        context.body = { state: await seenStates.get(projectId) }
+        return
+      }
+      if (context.method === 'PUT') {
+        context.status = 200
+        context.body = { state: await seenStates.save(projectId, await readJsonBody(context.req) as SeenStateInput) }
+        return
+      }
+    }
+
     const recentCommitsMatch = context.path.match(/^\/projects\/([^/]+)\/recent-commits$/)
     if (context.method === 'GET' && recentCommitsMatch) {
       const projectId = decodeURIComponent(recentCommitsMatch[1]!)
@@ -230,14 +264,19 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
     context.status = 404
     context.body = { error: 'Not found' }
     } catch (error) {
-      if ((error instanceof TypeError || error instanceof URIError) && context.path.startsWith('/work-contexts/')) {
+      if ((error instanceof TypeError || error instanceof URIError) && (context.path.startsWith('/work-contexts/') || context.path.startsWith('/seen-states/'))) {
         context.status = 400
-        context.body = { error: { code: 'invalid_request', message: 'Invalid Work Context request' } }
+        context.body = { error: { code: 'invalid_request', message: 'Invalid request' } }
         return
       }
       if (error instanceof WorkContextStorageError) {
         context.status = 503
         context.body = { error: { code: `storage_${error.code}`, message: 'Work Context storage is unavailable' } }
+        return
+      }
+      if (error instanceof SeenStateStorageError) {
+        context.status = 503
+        context.body = { error: { code: `storage_${error.code}`, message: 'Seen state storage is unavailable' } }
         return
       }
       throw error
