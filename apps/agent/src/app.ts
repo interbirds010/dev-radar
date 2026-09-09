@@ -18,6 +18,7 @@ import {
   GIT_COMMAND_TIMEOUT_MS,
   GIT_INSPECTION_CONCURRENCY,
   GIT_REVERT_COMMAND_TIMEOUT_MS,
+  GIT_PUSH_COMMAND_TIMEOUT_MS,
   GIT_STATUS_CACHE_TTL_MS,
   GITHUB_COMMAND_TIMEOUT_MS,
   GITHUB_INSPECTION_CONCURRENCY,
@@ -45,6 +46,8 @@ import { createRecentCommitsInspector, type RecentCommitsInspector } from './rec
 import { createSeenStateStorage, SeenStateStorageError, type SeenStateStorage } from './seen-state-storage.js'
 import { createQuickActionService, QuickActionError, type QuickActionService } from './quick-action.js'
 import { createSafeGitRevertService, SafeGitRevertError, type SafeGitRevertService } from './safe-git-revert.js'
+import { createSafeGitPushService, SafeGitPushError, type SafeGitPushService } from './safe-git-push.js'
+import { createRepositoryWriteLock } from './repository-write-lock.js'
 
 export interface AgentAppOptions {
   projectDiscovery?: ProjectDiscoveryService
@@ -58,6 +61,7 @@ export interface AgentAppOptions {
   seenStates?: SeenStateStorage
   quickActions?: QuickActionService
   safeGitRevert?: SafeGitRevertService
+  safeGitPush?: SafeGitPushService
 }
 
 export function createAgentApp(options: AgentAppOptions = {}): Koa {
@@ -91,7 +95,9 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
   const recentCommits = options.recentCommits ?? createRecentCommitsInspector(gitAdapter)
   const seenStates = options.seenStates ?? createSeenStateStorage({ dataDirectory: WORK_CONTEXT_DATA_DIR, now })
   const quickActions = options.quickActions ?? createQuickActionService()
-  const safeGitRevert = options.safeGitRevert ?? createSafeGitRevertService(createGitAdapter({ timeoutMs: GIT_REVERT_COMMAND_TIMEOUT_MS }))
+  const repositoryWriteLock = createRepositoryWriteLock()
+  const safeGitRevert = options.safeGitRevert ?? createSafeGitRevertService(createGitAdapter({ timeoutMs: GIT_REVERT_COMMAND_TIMEOUT_MS }), repositoryWriteLock)
+  const safeGitPush = options.safeGitPush ?? createSafeGitPushService(createGitAdapter({ timeoutMs: GIT_PUSH_COMMAND_TIMEOUT_MS }), repositoryWriteLock)
   app.use(
     cors({
       origin: (context) => {
@@ -302,6 +308,37 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
       return
     }
 
+    const pushPreviewMatch = context.path.match(/^\/projects\/([^/]+)\/git\/push-preview$/)
+    if (context.method === 'GET' && pushPreviewMatch) {
+      const projectId = decodeURIComponent(pushPreviewMatch[1]!)
+      const discovery = await projectDiscovery.getProjects()
+      const project = discovery.projects.find(item => item.id === projectId)
+      if (!project) {
+        context.status = 404
+        context.body = { error: { code: 'project_not_found', message: 'Project not found' } }
+        return
+      }
+      context.status = 200
+      context.body = await safeGitPush.preview(project)
+      return
+    }
+
+    const pushExecuteMatch = context.path.match(/^\/projects\/([^/]+)\/git\/push$/)
+    if (context.method === 'POST' && pushExecuteMatch) {
+      const projectId = decodeURIComponent(pushExecuteMatch[1]!)
+      const input = parseGitPushInput(await readJsonBody(context.req))
+      const discovery = await projectDiscovery.getProjects()
+      const project = discovery.projects.find(item => item.id === projectId)
+      if (!project) {
+        context.status = 404
+        context.body = { error: { code: 'project_not_found', message: 'Project not found' } }
+        return
+      }
+      context.status = 200
+      context.body = await safeGitPush.execute(project, input.expectedHeadSha, input.expectedRemoteHeadSha)
+      return
+    }
+
     const workContextMatch = context.path.match(/^\/work-contexts\/([^/]+)$/)
     if (workContextMatch) {
       const projectId = decodeURIComponent(workContextMatch[1]!)
@@ -367,6 +404,16 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
         context.body = { error: { code: 'invalid_request', message: 'Invalid request' } }
         return
       }
+      if (error instanceof SafeGitPushError) {
+        context.status = error.code === 'invalid_commit_sha' ? 400 : 409
+        context.body = { error: { code: error.code, message: error.safeMessage } }
+        return
+      }
+      if ((error instanceof TypeError || error instanceof URIError) && context.path.includes('/git/push')) {
+        context.status = 400
+        context.body = { error: { code: 'invalid_request', message: 'Invalid request' } }
+        return
+      }
       throw error
     }
   })
@@ -390,6 +437,15 @@ function parseGitRevertInput(input: unknown): { targetCommitSha: string, expecte
   const { targetCommitSha, expectedHeadSha } = input as Record<string, unknown>
   if (typeof targetCommitSha !== 'string' || typeof expectedHeadSha !== 'string') throw new TypeError('Invalid revert request')
   return { targetCommitSha, expectedHeadSha }
+}
+
+function parseGitPushInput(input: unknown): { expectedHeadSha: string, expectedRemoteHeadSha: string } {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new TypeError('Invalid push request')
+  const keys = Object.keys(input).sort()
+  if (keys.length !== 2 || keys[0] !== 'expectedHeadSha' || keys[1] !== 'expectedRemoteHeadSha') throw new TypeError('Invalid push request')
+  const { expectedHeadSha, expectedRemoteHeadSha } = input as Record<string, unknown>
+  if (typeof expectedHeadSha !== 'string' || typeof expectedRemoteHeadSha !== 'string') throw new TypeError('Invalid push request')
+  return { expectedHeadSha, expectedRemoteHeadSha }
 }
 
 async function readJsonBody(request: Koa.Request['req']): Promise<unknown> {

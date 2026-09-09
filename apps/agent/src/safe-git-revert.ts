@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import type { GitHeadSummary, GitRevertBlocker, GitRevertPreview, GitRevertSuccess, GitUpstreamSummary, ProjectSummary } from '@dev-radar/shared'
 import { GitCommandError, type GitAdapter, type GitCommandResult } from './git-adapter.js'
 import { parsePorcelainStatus } from './git-inspector.js'
+import { createRepositoryWriteLock, type RepositoryWriteLock } from './repository-write-lock.js'
 
 const fullCommitShaPattern = /^(?:[a-f\d]{40}|[a-f\d]{64})$/i
 const recentCommitLimit = 5
@@ -52,9 +53,8 @@ interface SafeGitRevertAdapter {
   abortRevert(project: ProjectSummary): Promise<void>
 }
 
-export function createSafeGitRevertService(git: GitAdapter): SafeGitRevertService {
+export function createSafeGitRevertService(git: GitAdapter, writeLock: RepositoryWriteLock = createRepositoryWriteLock()): SafeGitRevertService {
   const adapter = createSafeGitRevertAdapter(git)
-  const locks = new Map<string, Promise<unknown>>()
 
   async function preview(project: ProjectSummary, targetCommitSha: string): Promise<GitRevertPreview> {
     validateSha(targetCommitSha)
@@ -82,7 +82,7 @@ export function createSafeGitRevertService(git: GitAdapter): SafeGitRevertServic
   async function execute(project: ProjectSummary, targetCommitSha: string, expectedHeadSha: string): Promise<GitRevertSuccess> {
     validateSha(targetCommitSha)
     validateSha(expectedHeadSha)
-    return serialize(project.id, locks, async () => {
+    return writeLock.run(project.id, async () => {
       const state = await adapter.inspect(project)
       if (state.headSha !== expectedHeadSha) throw error('repository_changed')
       const target = await adapter.target(project, targetCommitSha, state.headSha)
@@ -238,12 +238,4 @@ function error(code: SafeGitRevertErrorCode): SafeGitRevertError {
     revert_abort_failed: 'Revert 중단 후 repository 복구를 확인하지 못했습니다. 직접 Git 상태를 확인하세요.',
   }
   return new SafeGitRevertError(code, messages[code])
-}
-
-async function serialize<T>(projectId: string, locks: Map<string, Promise<unknown>>, operation: () => Promise<T>): Promise<T> {
-  const previous = locks.get(projectId) ?? Promise.resolve()
-  const current = previous.catch(() => undefined).then(operation)
-  locks.set(projectId, current)
-  try { return await current }
-  finally { if (locks.get(projectId) === current) locks.delete(projectId) }
 }

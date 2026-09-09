@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { WORK_CONTEXT_LIMITS, type GitChangedFileSummary, type GitFileStatus, type GitHubSummary, type GitRevertBlocker, type ProjectHealthSummary, type ProjectOverview, type SeenStateInput, type WorkContext } from '@dev-radar/shared'
+import { WORK_CONTEXT_LIMITS, type GitChangedFileSummary, type GitFileStatus, type GitHubSummary, type GitPushBlocker, type GitRevertBlocker, type ProjectHealthSummary, type ProjectOverview, type SeenStateInput, type WorkContext } from '@dev-radar/shared'
 import { handoffReady } from './utils/handoff'
 import { useHandoff } from './composables/useHandoff'
 import { useWorkContextEditor } from './composables/useWorkContextEditor'
 import { useRecentCommits } from './composables/useRecentCommits'
 import { useQuickActions } from './composables/useQuickActions'
 import { useSafeGitRevert } from './composables/useSafeGitRevert'
+import { useSafeGitPush } from './composables/useSafeGitPush'
 import { buildPersonalWorkOverview } from './utils/work-overview'
 import { buildAttentionQueue, type AttentionQueueItem, type AttentionReasonSource } from './utils/attention-queue'
 import { buildSeenStateInput, compareSeenState, createSeenStateSession, type SeenStateSession as DetailSeenStateSession } from './utils/seen-state'
@@ -31,11 +32,13 @@ const changesDialog = ref<HTMLDialogElement | null>(null)
 const changesProject = ref<ProjectOverview | null>(null)
 const detailDialog = ref<HTMLDialogElement | null>(null)
 const revertDialog = ref<HTMLDialogElement | null>(null)
+const pushDialog = ref<HTMLDialogElement | null>(null)
 const detailProjectId = ref<string | null>(null)
 const detailSeenSession = ref<DetailSeenStateSession | null>(null)
 const recentCommits = useRecentCommits()
 const quickActions = useQuickActions()
 const safeRevert = useSafeGitRevert()
+const safePush = useSafeGitPush()
 const editor = useWorkContextEditor()
 const canHandoff = computed(() => handoffReady(projects.status, projects.githubStatus, projects.healthStatus, workContexts.status))
 
@@ -165,6 +168,7 @@ function closeProjectDetail(): void {
   recentCommits.reset()
   quickActions.reset()
   safeRevert.reset()
+  safePush.reset()
   if (projectId && snapshot && seenStates.status !== 'unavailable') void seenStates.save(projectId, snapshot).catch(() => undefined)
 }
 
@@ -189,11 +193,74 @@ async function executeRevert(): Promise<void> {
   await recentCommits.load(projectId)
 }
 
+async function openPushPreview(projectId: string): Promise<void> {
+  safePush.reset()
+  await nextTick()
+  pushDialog.value?.showModal()
+  await safePush.load(projectId)
+}
+
+function closePushPreview(): void {
+  if (safePush.executeStatus.value === 'running') return
+  pushDialog.value?.close()
+  safePush.reset()
+}
+
+async function openPushAfterRevert(): Promise<void> {
+  const projectId = safeRevert.preview.value?.projectId
+  if (!projectId) return
+  closeRevertPreview()
+  await openPushPreview(projectId)
+}
+
+async function executePush(): Promise<void> {
+  const projectId = safePush.preview.value?.projectId
+  const result = await safePush.execute()
+  if (!result || !projectId) return
+  await projects.loadProjects(true)
+  await projects.loadGitHub(true)
+  await projects.loadHealth()
+  await recentCommits.load(projectId)
+}
+
 function revertBlockerLabel(blocker: GitRevertBlocker): string {
   if (blocker === 'operation_in_progress') return '다른 Git 작업이 진행 중입니다.'
   if (blocker === 'detached_head') return 'Detached HEAD 상태입니다.'
   if (blocker === 'git_conflict') return 'Git conflict가 남아 있습니다.'
   return 'Working tree가 clean하지 않습니다.'
+}
+
+function pushBlockerLabel(blocker: GitPushBlocker): string {
+  const labels: Record<GitPushBlocker, string> = {
+    git_unavailable: 'Git 상태를 확인할 수 없습니다.',
+    detached_head: 'Detached HEAD 상태입니다.',
+    dirty_working_tree: 'Working tree가 clean하지 않습니다.',
+    git_conflict: 'Git conflict가 남아 있습니다.',
+    operation_in_progress: '다른 Git 작업이 진행 중입니다.',
+    upstream_missing: '현재 branch에 upstream이 없습니다.',
+    remote_unavailable: '원격 branch 상태를 확인할 수 없습니다.',
+    remote_branch_missing: '설정된 원격 branch가 없습니다.',
+    nothing_to_push: 'GitHub에 반영할 local commit이 없습니다.',
+    local_behind: '원격 branch보다 뒤에 있습니다.',
+    push_not_fast_forward: 'Fast-forward 관계가 아닙니다.',
+  }
+  return labels[blocker]
+}
+
+function pushStatusLabel(project: ProjectOverview): string {
+  if (!project.git.available) return 'Git 확인 불가'
+  if (!project.git.upstream) return 'upstream 없음'
+  const { name, ahead, behind } = project.git.upstream
+  if (behind > 0 && ahead > 0) return `${name}과 diverged · 앞섬 ${ahead}, 뒤처짐 ${behind}`
+  if (behind > 0) return `${name}보다 ${behind} commit 뒤처짐`
+  if (ahead > 0) return `${name}보다 ${ahead} commit 앞섬`
+  return `${name}과 동기화됨`
+}
+
+function canOpenPush(project: ProjectOverview): boolean {
+  return Boolean(project.git.available && project.git.branch && !project.git.detached
+    && project.git.workingTree?.clean && project.git.upstream
+    && project.git.upstream.ahead > 0 && project.git.upstream.behind === 0)
 }
 
 function runQuickAction(action: 'vscode' | 'folder' | 'terminal' | 'runtime-url' | 'github'): void {
@@ -1291,7 +1358,14 @@ watch(
         <div class="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(20rem,0.8fr)]">
           <div class="space-y-4">
             <section class="rounded-xl border border-line bg-black/10 p-4" :aria-label="`${detailProject.name} Git 현재 상태`">
-              <h3 class="text-sm font-semibold">Git 현재 상태</h3>
+              <div class="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 class="text-sm font-semibold">Git 현재 상태</h3>
+                  <p class="mt-1 text-xs" :class="detailProject.git.upstream?.ahead && !detailProject.git.upstream.behind ? 'text-accent' : 'text-muted'">{{ pushStatusLabel(detailProject) }}</p>
+                </div>
+                <button v-if="canOpenPush(detailProject)" type="button" class="min-h-9 rounded-lg border border-accent/30 bg-accent/[0.07] px-3 text-xs font-medium text-accent hover:bg-accent/[0.12] focus:ring-2 focus:ring-accent/40"
+                  @click="openPushPreview(detailProject.id)">GitHub에 반영</button>
+              </div>
               <div v-if="detailProject.git.available" class="mt-3 grid gap-3 text-xs sm:grid-cols-2">
                 <div><p class="text-muted">Branch</p><p class="mt-1 break-all font-mono text-ink">{{ branchLabel(detailProject) }}</p></div>
                 <div><p class="text-muted">HEAD</p><p class="mt-1 break-all font-mono text-ink">{{ detailProject.git.head ? `${detailProject.git.head.shortSha} · ${detailProject.git.head.subject}` : '아직 commit이 없습니다.' }}</p></div>
@@ -1414,6 +1488,7 @@ watch(
           <p class="font-semibold text-accent">되돌리기 완료</p>
           <p class="mt-2 font-mono text-xs text-ink">{{ safeRevert.result.value.newHeadShortSha }} · {{ safeRevert.result.value.newCommitSubject }}</p>
           <p class="mt-2 text-xs leading-5 text-muted">로컬에 revert commit이 생성되었습니다. GitHub에는 아직 push되지 않았습니다.</p>
+          <button type="button" class="mt-3 min-h-9 rounded-lg border border-accent/30 bg-accent/[0.08] px-3 text-xs font-medium text-accent hover:bg-accent/[0.13] focus:ring-2 focus:ring-accent/40" @click="openPushAfterRevert">GitHub에 반영</button>
         </div>
       </div>
       <p v-if="safeRevert.errorMessage.value" class="mt-4 rounded-lg border border-rose-300/25 bg-rose-300/[0.07] p-3 text-sm text-rose-100" role="alert">{{ safeRevert.errorMessage.value }}</p>
@@ -1422,6 +1497,59 @@ watch(
         <button type="button" class="min-h-10 rounded-lg border border-line px-4 text-sm text-ink focus:ring-2 focus:ring-accent disabled:opacity-50" :disabled="safeRevert.executeStatus.value === 'running'" @click="closeRevertPreview">{{ safeRevert.executeStatus.value === 'succeeded' ? '닫기' : '취소' }}</button>
         <button v-if="safeRevert.executeStatus.value !== 'succeeded'" type="button" class="min-h-10 rounded-lg border border-rose-300/35 bg-rose-300/[0.09] px-4 text-sm font-medium text-rose-100 hover:bg-rose-300/[0.14] focus:ring-2 focus:ring-rose-300/40 disabled:cursor-not-allowed disabled:opacity-40"
           :disabled="!safeRevert.preview.value?.canRevert || safeRevert.executeStatus.value === 'running'" @click="executeRevert">{{ safeRevert.executeStatus.value === 'running' ? '생성 중...' : '새 revert commit 생성' }}</button>
+      </footer>
+    </dialog>
+    <dialog ref="pushDialog" aria-labelledby="push-preview-title" aria-describedby="push-preview-description"
+      class="m-auto max-h-[92dvh] w-[calc(100%_-_1rem)] max-w-2xl overflow-y-auto rounded-xl border border-accent/20 bg-[#0d1218] p-4 text-ink shadow-panel backdrop:bg-black/80 sm:w-[calc(100%_-_2rem)] sm:p-6"
+      @cancel.prevent="closePushPreview">
+      <header class="flex items-start justify-between gap-3 border-b border-line pb-4">
+        <div class="min-w-0">
+          <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-accent">Safe Git push</p>
+          <h2 id="push-preview-title" class="mt-1 text-lg font-semibold">GitHub에 반영</h2>
+        </div>
+        <button autofocus type="button" class="min-h-10 shrink-0 rounded-lg border border-line px-3 text-sm focus:ring-2 focus:ring-accent disabled:opacity-50" :disabled="safePush.executeStatus.value === 'running'" @click="closePushPreview">취소</button>
+      </header>
+      <p id="push-preview-description" class="mt-4 rounded-lg border border-sky-300/20 bg-sky-300/[0.06] p-3 text-sm leading-6 text-sky-100">
+        현재 local commit만 설정된 upstream으로 반영합니다.<br>History를 강제로 변경하지 않으며 force push를 사용하지 않습니다.
+      </p>
+
+      <div v-if="safePush.previewStatus.value === 'loading'" class="my-8 text-center text-sm text-muted" role="status">원격 branch 상태를 새로 확인하는 중입니다...</div>
+      <div v-else-if="safePush.preview.value" class="mt-4">
+        <dl class="grid gap-3 rounded-xl border border-line bg-black/10 p-4 text-xs sm:grid-cols-2">
+          <div><dt class="text-muted">프로젝트</dt><dd class="mt-1 font-medium text-ink">{{ safePush.preview.value.projectName }}</dd></div>
+          <div><dt class="text-muted">현재 branch</dt><dd class="mt-1 font-mono text-ink">{{ safePush.preview.value.branch }}</dd></div>
+          <div><dt class="text-muted">Local HEAD</dt><dd class="mt-1 font-mono text-ink">{{ safePush.preview.value.currentHeadShortSha }}</dd></div>
+          <div><dt class="text-muted">Upstream</dt><dd class="mt-1 font-mono text-ink">{{ safePush.preview.value.upstream }}</dd></div>
+          <div><dt class="text-muted">Remote HEAD</dt><dd class="mt-1 font-mono text-ink">{{ safePush.preview.value.remoteHeadShortSha }}</dd></div>
+          <div><dt class="text-muted">Fresh 비교</dt><dd class="mt-1 font-mono text-ink">ahead {{ safePush.preview.value.ahead }} · behind {{ safePush.preview.value.behind }}</dd></div>
+        </dl>
+
+        <section v-if="safePush.preview.value.commitsToPush.length" class="mt-4 rounded-xl border border-line p-4" aria-label="Push될 commit 목록">
+          <div class="flex items-center justify-between gap-3"><h3 class="text-sm font-semibold">GitHub에 반영할 commit</h3><span class="font-mono text-xs text-accent">{{ safePush.preview.value.ahead }}개</span></div>
+          <ol class="mt-3 divide-y divide-line/70">
+            <li v-for="commit in safePush.preview.value.commitsToPush" :key="commit.sha" class="grid gap-1 py-2.5 sm:grid-cols-[4.5rem_minmax(0,1fr)] sm:gap-3">
+              <span class="font-mono text-xs text-accent">{{ commit.shortSha }}</span><span class="break-words text-xs text-ink">{{ commit.subject }}</span>
+            </li>
+          </ol>
+          <p v-if="safePush.preview.value.ahead > safePush.preview.value.commitsToPush.length" class="mt-2 text-[11px] text-muted">최근 {{ safePush.preview.value.commitsToPush.length }}개만 표시합니다.</p>
+        </section>
+
+        <p v-if="safePush.preview.value.blocker" class="mt-3 rounded-lg border border-rose-300/25 bg-rose-300/[0.07] p-3 text-sm text-rose-100" role="alert">실행 차단 · {{ pushBlockerLabel(safePush.preview.value.blocker) }}</p>
+        <p v-else-if="safePush.executeStatus.value !== 'succeeded'" class="mt-4 rounded-lg border border-amber-300/20 bg-amber-300/[0.05] p-3 text-sm leading-6 text-amber-100">
+          이 작업은 현재 local commit {{ safePush.preview.value.ahead }}개를 {{ safePush.preview.value.upstream }}에 push합니다.<br>실행 직전에 local HEAD, upstream, remote HEAD와 fast-forward 관계를 다시 확인합니다.
+        </p>
+
+        <div v-if="safePush.result.value" class="mt-4 rounded-xl border border-accent/25 bg-accent/[0.06] p-4" role="status">
+          <p class="font-semibold text-accent">GitHub 반영 완료</p>
+          <p class="mt-2 text-sm text-ink"><span class="font-mono">{{ safePush.result.value.upstream }}</span>이 <span class="font-mono text-accent">{{ safePush.result.value.remoteHeadShortSha }}</span>까지 업데이트되었습니다.</p>
+        </div>
+      </div>
+      <p v-if="safePush.errorMessage.value" class="mt-4 rounded-lg border border-rose-300/25 bg-rose-300/[0.07] p-3 text-sm text-rose-100" role="alert">{{ safePush.errorMessage.value }}</p>
+
+      <footer class="mt-5 flex flex-wrap justify-end gap-2 border-t border-line pt-4">
+        <button type="button" class="min-h-10 rounded-lg border border-line px-4 text-sm text-ink focus:ring-2 focus:ring-accent disabled:opacity-50" :disabled="safePush.executeStatus.value === 'running'" @click="closePushPreview">{{ safePush.executeStatus.value === 'succeeded' ? '닫기' : '취소' }}</button>
+        <button v-if="safePush.executeStatus.value !== 'succeeded'" type="button" class="min-h-10 rounded-lg border border-accent/35 bg-accent/[0.1] px-4 text-sm font-medium text-accent hover:bg-accent/[0.15] focus:ring-2 focus:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-40"
+          :disabled="!safePush.preview.value?.canPush || safePush.executeStatus.value === 'running'" @click="executePush">{{ safePush.executeStatus.value === 'running' ? '반영 중...' : 'GitHub에 반영' }}</button>
       </footer>
     </dialog>
     <dialog ref="changesDialog" aria-labelledby="changes-title" aria-describedby="changes-description"

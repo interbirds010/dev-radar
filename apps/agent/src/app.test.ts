@@ -1,11 +1,12 @@
 import request from 'supertest'
 import { describe, expect, it } from 'vitest'
-import type { GitHubOverviewResponse, GitRevertPreview, GitRevertSuccess, GitStatusSummary, ProjectDiscoveryResponse, RuntimeSummary, SeenStateInput, SeenStateSnapshot, WorkContext } from '@dev-radar/shared'
+import type { GitHubOverviewResponse, GitPushPreview, GitPushSuccess, GitRevertPreview, GitRevertSuccess, GitStatusSummary, ProjectDiscoveryResponse, RuntimeSummary, SeenStateInput, SeenStateSnapshot, WorkContext } from '@dev-radar/shared'
 import { createAgentApp } from './app.js'
 import { WorkContextStorageError, type WorkContextStorage } from './work-context-storage.js'
 import { SeenStateStorageError, type SeenStateStorage } from './seen-state-storage.js'
 import { QuickActionError, type QuickActionInput, type QuickActionService } from './quick-action.js'
 import { SafeGitRevertError, type SafeGitRevertService } from './safe-git-revert.js'
+import { SafeGitPushError, type SafeGitPushService } from './safe-git-push.js'
 
 const projectsResponse: ProjectDiscoveryResponse = {
   scanRoot: 'C:\\Users\\dev\\Documents',
@@ -345,6 +346,58 @@ describe('DevRadar agent', () => {
     expect(response.status).toBe(409)
     expect(response.body.error.code).toBe('revert_abort_failed')
     expect(JSON.stringify(response.body)).not.toMatch(/Users|git revert|--abort/i)
+  })
+
+  it('previews and executes push with only server-derived project data and expected SHAs', async () => {
+    const local = 'c'.repeat(40)
+    const remote = 'b'.repeat(40)
+    const preview: GitPushPreview = {
+      projectId: 'repo_123', projectName: 'DevRadar', branch: 'main', currentHeadSha: local, currentHeadShortSha: 'ccccccc',
+      upstream: 'origin/main', remoteHeadSha: remote, remoteHeadShortSha: 'bbbbbbb', ahead: 1, behind: 0,
+      commitsToPush: [{ sha: local, shortSha: 'ccccccc', subject: 'Local commit', committedAt: '2026-09-09T00:00:00Z' }],
+      canPush: true, blocker: null,
+    }
+    const success: GitPushSuccess = {
+      ok: true, projectId: 'repo_123', branch: 'main', upstream: 'origin/main', localHeadSha: local,
+      localHeadShortSha: 'ccccccc', remoteHeadSha: local, remoteHeadShortSha: 'ccccccc',
+    }
+    const calls: string[][] = []
+    const safeGitPush: SafeGitPushService = {
+      preview: async project => { calls.push(['preview', project.id, project.path]); return preview },
+      execute: async (project, head, remoteHead) => { calls.push(['execute', project.id, project.path, head, remoteHead]); return success },
+    }
+    const app = createAgentApp({ projectDiscovery: { getProjects: async () => projectsResponse }, safeGitPush }).callback()
+    expect((await request(app).get('/projects/repo_123/git/push-preview')).body).toEqual(preview)
+    expect((await request(app).post('/projects/repo_123/git/push').send({ expectedHeadSha: local, expectedRemoteHeadSha: remote })).body).toEqual(success)
+    expect(calls).toEqual([
+      ['preview', 'repo_123', 'C:\\Users\\dev\\Documents\\DevRadar'],
+      ['execute', 'repo_123', 'C:\\Users\\dev\\Documents\\DevRadar', local, remote],
+    ])
+    expect(JSON.stringify([preview, success])).not.toMatch(/source|diff|stderr|command|Documents/i)
+  })
+
+  it('rejects arbitrary push controls and returns safe push errors', async () => {
+    let calls = 0
+    const safeGitPush: SafeGitPushService = {
+      preview: async () => { calls += 1; throw new SafeGitPushError('remote_unavailable', '원격 branch의 현재 상태를 확인할 수 없습니다.') },
+      execute: async () => { calls += 1; throw new SafeGitPushError('push_failed', 'GitHub에 반영하지 못했습니다.') },
+    }
+    const app = createAgentApp({ projectDiscovery: { getProjects: async () => projectsResponse }, safeGitPush }).callback()
+    const previewResponse = await request(app).get('/projects/repo_123/git/push-preview')
+    expect(previewResponse.status).toBe(409)
+    expect(previewResponse.body).toEqual({ error: { code: 'remote_unavailable', message: '원격 branch의 현재 상태를 확인할 수 없습니다.' } })
+
+    const valid = { expectedHeadSha: 'a'.repeat(40), expectedRemoteHeadSha: 'b'.repeat(40) }
+    for (const field of ['remote', 'branch', 'refspec', 'url', 'args', 'force', 'username', 'token', 'path', 'command']) {
+      const response = await request(app).post('/projects/repo_123/git/push').send({ ...valid, [field]: 'untrusted' })
+      expect(response.status).toBe(400)
+      expect(response.body).toEqual({ error: { code: 'invalid_request', message: 'Invalid request' } })
+    }
+    const failed = await request(app).post('/projects/repo_123/git/push').send(valid)
+    expect(failed.status).toBe(409)
+    expect(failed.body.error.code).toBe('push_failed')
+    expect(JSON.stringify(failed.body)).not.toMatch(/Users|git push|stderr|token/i)
+    expect(calls).toBe(2)
   })
 
   it('reads, saves, updates action state and deletes Work Context by project ID', async () => {

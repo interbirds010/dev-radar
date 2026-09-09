@@ -129,6 +129,46 @@ export interface GitRevertSuccess {
   newCommitSubject: string
 }
 
+export type GitPushBlocker =
+  | 'git_unavailable'
+  | 'detached_head'
+  | 'dirty_working_tree'
+  | 'git_conflict'
+  | 'operation_in_progress'
+  | 'upstream_missing'
+  | 'remote_unavailable'
+  | 'remote_branch_missing'
+  | 'nothing_to_push'
+  | 'local_behind'
+  | 'push_not_fast_forward'
+
+export interface GitPushPreview {
+  projectId: string
+  projectName: string
+  branch: string
+  currentHeadSha: string
+  currentHeadShortSha: string
+  upstream: string
+  remoteHeadSha: string
+  remoteHeadShortSha: string
+  ahead: number
+  behind: number
+  commitsToPush: GitHeadSummary[]
+  canPush: boolean
+  blocker: GitPushBlocker | null
+}
+
+export interface GitPushSuccess {
+  ok: true
+  projectId: string
+  branch: string
+  upstream: string
+  localHeadSha: string
+  localHeadShortSha: string
+  remoteHeadSha: string
+  remoteHeadShortSha: string
+}
+
 export type GitHubAvailability =
   | 'available'
   | 'unavailable'
