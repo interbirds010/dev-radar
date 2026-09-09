@@ -24,6 +24,12 @@ export interface GitHeadSummary {
   committedAt: string
 }
 
+export interface GitRecentCommitsResponse {
+  repositoryId: string
+  status: 'available' | 'unavailable' | 'timeout'
+  commits: GitHeadSummary[]
+}
+
 export interface GitWorkingTreeSummary {
   clean: boolean
   staged: number

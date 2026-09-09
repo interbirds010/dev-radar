@@ -189,6 +189,27 @@ describe('DevRadar agent', () => {
     expect(response.status).toBe(404)
   })
 
+  it('loads bounded recent commit metadata for one discovered project', async () => {
+    let recentCommitInspections = 0
+    const app = createAgentApp({
+      projectDiscovery: { getProjects: async () => projectsResponse },
+      recentCommits: { inspect: async project => {
+        recentCommitInspections += 1
+        return { repositoryId: project.id, status: 'available' as const, commits: [gitStatus.head!] }
+      } },
+    }).callback()
+
+    expect((await request(app).get('/projects')).status).toBe(200)
+    expect(recentCommitInspections).toBe(0)
+
+    const response = await request(app).get('/projects/repo_123/recent-commits')
+    expect(response.status).toBe(200)
+    expect(response.body).toEqual({ repositoryId: 'repo_123', status: 'available', commits: [gitStatus.head] })
+    expect(recentCommitInspections).toBe(1)
+    expect((await request(createAgentApp({ projectDiscovery: { getProjects: async () => projectsResponse } }).callback())
+      .get('/projects/missing/recent-commits')).status).toBe(404)
+  })
+
   it('reads, saves, updates action state and deletes Work Context by project ID', async () => {
     const storage = workContextStorage()
     const app = createAgentApp({ projectDiscovery: { getProjects: async () => projectsResponse }, workContexts: storage }).callback()

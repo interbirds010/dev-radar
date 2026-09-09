@@ -36,6 +36,7 @@ import { createRuntimeService, type RuntimeService } from './runtime-service.js'
 import { createWorkContextStorage, WorkContextStorageError, type WorkContextStorage } from './work-context-storage.js'
 import { parseWorkContextInput } from './work-context-validation.js'
 import { inspectProjectIdentity } from './project-identity.js'
+import { createRecentCommitsInspector, type RecentCommitsInspector } from './recent-commits.js'
 
 export interface AgentAppOptions {
   projectDiscovery?: ProjectDiscoveryService
@@ -45,6 +46,7 @@ export interface AgentAppOptions {
   now?: () => Date
   workContexts?: WorkContextStorage
   projectIdentity?: typeof inspectProjectIdentity
+  recentCommits?: RecentCommitsInspector
 }
 
 export function createAgentApp(options: AgentAppOptions = {}): Koa {
@@ -54,8 +56,9 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
     maxDepth: DISCOVERY_MAX_DEPTH,
     cacheTtlMs: DISCOVERY_CACHE_TTL_MS,
   })
+  const gitAdapter = createGitAdapter({ timeoutMs: GIT_COMMAND_TIMEOUT_MS })
   const gitStatus = options.gitStatus ?? createGitStatusService({
-    inspector: createGitInspector(createGitAdapter({ timeoutMs: GIT_COMMAND_TIMEOUT_MS })),
+    inspector: createGitInspector(gitAdapter),
     concurrency: GIT_INSPECTION_CONCURRENCY,
     cacheTtlMs: GIT_STATUS_CACHE_TTL_MS,
   })
@@ -74,6 +77,7 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
   const now = options.now ?? (() => new Date())
   const workContexts = options.workContexts ?? createWorkContextStorage({ dataDirectory: WORK_CONTEXT_DATA_DIR, now })
   const projectIdentity = options.projectIdentity ?? inspectProjectIdentity
+  const recentCommits = options.recentCommits ?? createRecentCommitsInspector(gitAdapter)
   app.use(
     cors({
       origin: (context) => {
@@ -178,6 +182,21 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
       const response = await workContexts.getAll()
       context.status = 200
       context.body = { ...response, contexts: response.contexts.filter(item => projectIds.has(item.projectId)) }
+      return
+    }
+
+    const recentCommitsMatch = context.path.match(/^\/projects\/([^/]+)\/recent-commits$/)
+    if (context.method === 'GET' && recentCommitsMatch) {
+      const projectId = decodeURIComponent(recentCommitsMatch[1]!)
+      const discovery = await projectDiscovery.getProjects()
+      const project = discovery.projects.find(item => item.id === projectId)
+      if (!project) {
+        context.status = 404
+        context.body = { error: { code: 'project_not_found', message: 'Project not found' } }
+        return
+      }
+      context.status = 200
+      context.body = await recentCommits.inspect(project)
       return
     }
 
