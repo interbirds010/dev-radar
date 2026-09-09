@@ -10,6 +10,7 @@ import { useSafeGitPush } from './composables/useSafeGitPush'
 import { buildPersonalWorkOverview } from './utils/work-overview'
 import { buildAttentionQueue, type AttentionQueueItem, type AttentionReasonSource } from './utils/attention-queue'
 import { buildSeenStateInput, compareSeenState, createSeenStateSession, type SeenStateSession as DetailSeenStateSession } from './utils/seen-state'
+import { buildProjectActivity, buildProjectPulse, type ProjectActivityCategory, type ProjectPulseItem } from './utils/project-activity'
 import {
   selectProjects,
   summarizeGitHub,
@@ -65,6 +66,16 @@ function copyHandoff(): void {
 
 const allProjects = computed(() => projects.discovery?.projects ?? [])
 const detailProject = computed(() => allProjects.value.find(project => project.id === detailProjectId.value) ?? null)
+const detailPulse = computed(() => detailProject.value
+  ? buildProjectPulse(detailProject.value, healthFor(detailProject.value.id), detailSeenSession.value?.baseline)
+  : [])
+const detailActivity = computed(() => detailProject.value
+  ? buildProjectActivity({
+      commits: recentCommits.response.value?.status === 'available' ? recentCommits.response.value.commits : [],
+      github: githubFor(detailProject.value.id),
+      seen: detailSeenSession.value?.baseline,
+    })
+  : [])
 const githubByRepositoryId = computed(() => new Map(
   (projects.githubOverview?.projects ?? []).map((summary) => [summary.repositoryId, summary]),
 ))
@@ -308,6 +319,28 @@ function attentionSourceTone(source: AttentionReasonSource): string {
 
 function seenAtLabel(timestamp: string): string {
   return new Date(timestamp).toLocaleString('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+}
+
+function pulseValue(item: ProjectPulseItem): string {
+  return item.kind === 'seen' && detailSeenSession.value?.baseline ? seenAtLabel(item.value) : item.value
+}
+
+function pulseTone(item: ProjectPulseItem): string {
+  if (item.tone === 'positive') return 'border-accent/20 bg-accent/[0.045] text-accent'
+  if (item.tone === 'attention') return 'border-amber-300/20 bg-amber-300/[0.05] text-amber-100'
+  if (item.tone === 'unknown') return 'border-slate-400/15 bg-white/[0.02] text-slate-300'
+  return 'border-line bg-black/15 text-ink'
+}
+
+function activityCategoryLabel(category: ProjectActivityCategory): string {
+  return { git_commit: 'Commit', github_ci: 'GitHub CI', github_review: 'Review', seen: 'Seen' }[category]
+}
+
+function activityCategoryTone(category: ProjectActivityCategory): string {
+  if (category === 'git_commit') return 'border-accent/20 bg-accent/[0.07] text-accent'
+  if (category === 'github_ci') return 'border-violet-300/20 bg-violet-300/[0.07] text-violet-200'
+  if (category === 'github_review') return 'border-amber-300/20 bg-amber-300/[0.07] text-amber-200'
+  return 'border-sky-300/20 bg-sky-300/[0.07] text-sky-200'
 }
 
 function fileStatusLabel(status: GitFileStatus): string {
@@ -993,7 +1026,7 @@ watch(
                 </div>
               </div>
 
-              <p class="mt-4 border-t border-line/80 pt-3 font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-slate-500">자동 감지</p>
+              <p class="mt-4 border-t border-line/80 pt-3 font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-slate-500">Project Pulse · 자동 감지</p>
               <section class="mt-2" :aria-label="`${project.name} 프로젝트 상태`">
                 <div class="flex flex-wrap items-center gap-2">
                   <p class="mr-auto font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-slate-500">프로젝트 상태</p>
@@ -1314,27 +1347,20 @@ watch(
           </p>
         </section>
 
-        <section class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" :aria-label="`${detailProject.name} 핵심 상태`">
-          <div class="rounded-lg border border-line bg-black/15 p-3">
-            <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-500">Runtime</p>
-            <p class="mt-2 text-sm font-semibold" :class="detailProject.runtime.status === 'running' ? 'text-accent' : detailProject.runtime.status === 'unknown' ? 'text-amber-200' : 'text-ink'">{{ runtimeLabel(detailProject) }}</p>
-            <p class="mt-1 text-xs text-muted">{{ detailProject.runtime.status === 'running' ? (processLabel(detailProject) || '실행 프로세스 감지') : detailProject.runtime.status === 'unknown' ? '실행 상태를 확인할 수 없습니다.' : '일치하는 프로세스 없음' }}</p>
+        <section class="mt-4 rounded-xl border border-line bg-black/10 p-4" :aria-label="`${detailProject.name} Project Pulse`">
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-semibold text-ink">Project Pulse</h3>
+              <p class="mt-1 text-xs text-muted">지금 감지된 핵심 상태입니다. 시각이 없는 snapshot은 최근 활동으로 추정하지 않습니다.</p>
+            </div>
+            <span class="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-500">Current snapshot</span>
           </div>
-          <div class="rounded-lg border border-line bg-black/15 p-3">
-            <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-500">Health</p>
-            <p class="mt-2 text-sm font-semibold" :class="healthFor(detailProject.id)?.status === 'attention' ? 'text-amber-200' : healthFor(detailProject.id)?.status === 'healthy' ? 'text-accent' : 'text-muted'">{{ healthLabel(healthFor(detailProject.id)) }}</p>
-            <p class="mt-1 text-xs text-muted">{{ healthFor(detailProject.id) ? healthReason(healthFor(detailProject.id)!) : 'Health 정보를 확인할 수 없습니다.' }}</p>
-          </div>
-          <div class="rounded-lg border border-line bg-black/15 p-3">
-            <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-500">Local Git</p>
-            <p class="mt-2 text-sm font-semibold" :class="detailProject.git.workingTree?.clean ? 'text-accent' : detailProject.git.available ? 'text-amber-200' : 'text-rose-300'">{{ detailProject.git.available ? changeSummary(detailProject) : 'Git 확인 불가' }}</p>
-            <p class="mt-1 font-mono text-xs text-muted">{{ branchLabel(detailProject) }}</p>
-          </div>
-          <div class="rounded-lg border border-line bg-black/15 p-3">
-            <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-500">GitHub</p>
-            <p class="mt-2 text-sm font-semibold">{{ githubFor(detailProject.id)?.status === 'available' ? ciLabel(githubFor(detailProject.id)!) : projects.githubStatus === 'loading' ? '확인 중' : '연결 없음' }}</p>
-            <p class="mt-1 text-xs text-muted">{{ githubFor(detailProject.id)?.status === 'available' ? `열린 PR ${githubFor(detailProject.id)?.pullRequests?.openCount ?? 0} · 검토 필요 ${githubFor(detailProject.id)?.pullRequests?.reviewRequestedCount ?? 0}` : githubFor(detailProject.id) ? githubUnavailableMessageKo(githubFor(detailProject.id)!.status) : 'GitHub 정보를 확인할 수 없습니다.' }}</p>
-          </div>
+          <dl class="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+            <div v-for="item in detailPulse" :key="item.kind" class="min-w-0 rounded-lg border p-3" :class="pulseTone(item)">
+              <dt class="font-mono text-[10px] uppercase tracking-[0.12em] opacity-70">{{ item.label }}</dt>
+              <dd class="mt-1 break-words text-sm font-semibold">{{ pulseValue(item) }}</dd>
+            </div>
+          </dl>
         </section>
 
         <section class="mt-4 rounded-xl border border-sky-300/20 bg-sky-300/[0.04] p-4" :aria-label="`${detailProject.name} 마지막 확인 이후`">
@@ -1353,6 +1379,30 @@ watch(
           <p v-else-if="seenStates.status === 'ready'" class="mt-2 text-xs leading-5 text-muted">아직 비교 기준이 없습니다. 이 프로젝트를 확인하고 닫으면 다음부터 변경 사항을 비교합니다.</p>
           <p v-else class="mt-2 text-xs leading-5 text-muted">마지막 확인 기준을 불러올 수 없습니다. 다른 프로젝트 상태는 계속 확인할 수 있습니다.</p>
           <p class="mt-2 text-[11px] text-slate-500">이 화면에 표시된 비교 결과는 닫을 때까지 유지되며, 닫은 뒤 현재 상태가 새 기준으로 저장됩니다.</p>
+        </section>
+
+        <section class="mt-4 rounded-xl border border-line bg-black/10 p-4" :aria-label="`${detailProject.name} 최근 활동`">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 class="text-sm font-semibold text-ink">최근 활동</h3>
+              <p class="mt-1 text-xs text-muted">실제 시각이 있는 commit, GitHub 상태, 검토 요청 PR 업데이트, Seen만 시간순으로 표시합니다.</p>
+            </div>
+            <span class="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-500">최신순 · 최대 10개</span>
+          </div>
+          <ol v-if="detailActivity.length" class="mt-3 divide-y divide-line/70 rounded-lg border border-line/80">
+            <li v-for="event in detailActivity" :key="event.id" class="grid min-w-0 gap-2 px-3 py-3 sm:grid-cols-[6.25rem_5.5rem_minmax(0,1fr)_auto] sm:items-center sm:gap-3">
+              <time class="text-xs text-muted" :datetime="event.occurredAt" :title="seenAtLabel(event.occurredAt)">{{ relativeCommitTime(event.occurredAt) }}</time>
+              <span class="w-fit rounded-md border px-2 py-0.5 font-mono text-[10px] font-medium uppercase" :class="activityCategoryTone(event.category)">{{ activityCategoryLabel(event.category) }}</span>
+              <div class="min-w-0">
+                <p class="break-words text-sm text-ink">{{ event.title }}</p>
+                <p v-if="event.detail" class="mt-0.5 truncate font-mono text-[11px] text-slate-400" :title="event.detail">{{ event.detail }}</p>
+              </div>
+              <button v-if="event.category === 'git_commit' && event.commitSha" type="button" class="min-h-8 justify-self-start rounded-md border border-rose-300/20 bg-rose-300/[0.04] px-2.5 text-[11px] text-rose-200 hover:bg-rose-300/[0.08] focus:ring-2 focus:ring-rose-300/30 sm:justify-self-end"
+                :aria-label="`${event.detail} ${event.title} 변경 되돌리기 Preview`" @click="openRevertPreview(detailProject.id, event.commitSha)">이 커밋 변경 되돌리기</button>
+            </li>
+          </ol>
+          <p v-else-if="recentCommits.status.value === 'loading'" class="mt-3 animate-pulse rounded-lg border border-dashed border-line p-4 text-xs text-muted">commit metadata와 최근 활동을 불러오는 중입니다...</p>
+          <p v-else class="mt-3 rounded-lg border border-dashed border-line p-4 text-xs text-muted">신뢰할 수 있는 시각이 있는 최근 활동이 없습니다.</p>
         </section>
 
         <div class="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(20rem,0.8fr)]">
@@ -1396,21 +1446,6 @@ watch(
               <p class="mt-2 text-[11px] text-slate-500">파일 상태와 repository-relative 경로만 표시하며 source와 diff는 읽거나 표시하지 않습니다.</p>
             </section>
 
-            <section class="rounded-xl border border-line bg-black/10 p-4" :aria-label="`${detailProject.name} 최근 Git 활동`">
-              <div class="flex items-center justify-between gap-3"><h3 class="text-sm font-semibold">최근 Git 활동</h3><span class="font-mono text-[10px] uppercase text-slate-500">최대 5개</span></div>
-              <p v-if="recentCommits.status.value === 'loading'" class="mt-3 animate-pulse text-xs text-muted">선택한 프로젝트의 commit metadata를 불러오는 중입니다...</p>
-              <ol v-else-if="recentCommits.response.value?.status === 'available' && recentCommits.response.value.commits.length" class="mt-3 divide-y divide-line/70 rounded-lg border border-line/80">
-                <li v-for="commit in recentCommits.response.value.commits" :key="commit.sha" class="grid gap-1 px-3 py-3 sm:grid-cols-[5.5rem_4.5rem_minmax(0,1fr)_auto] sm:items-center sm:gap-3">
-                  <time class="text-xs text-muted" :datetime="commit.committedAt">{{ relativeCommitTime(commit.committedAt) }}</time>
-                  <span class="font-mono text-xs text-accent">{{ commit.shortSha }}</span>
-                  <span class="min-w-0 break-words text-sm text-ink">{{ commit.subject }}</span>
-                  <button type="button" class="mt-2 min-h-8 justify-self-start rounded-md border border-rose-300/20 bg-rose-300/[0.04] px-2.5 text-[11px] text-rose-200 hover:bg-rose-300/[0.08] focus:ring-2 focus:ring-rose-300/30 sm:mt-0 sm:justify-self-end"
-                    :aria-label="`${commit.shortSha} ${commit.subject} 변경 되돌리기 Preview`" @click="openRevertPreview(detailProject.id, commit.sha)">이 커밋 변경 되돌리기</button>
-                </li>
-              </ol>
-              <p v-else-if="recentCommits.response.value?.status === 'available'" class="mt-3 rounded-lg border border-dashed border-line p-4 text-xs text-muted">최근 commit이 없습니다.</p>
-              <p v-else class="mt-3 rounded-lg border border-dashed border-line p-4 text-xs text-muted">{{ recentCommits.response.value?.status === 'timeout' ? '최근 commit 확인 시간이 초과되었습니다.' : '최근 commit을 확인할 수 없습니다.' }}</p>
-            </section>
           </div>
 
           <div class="space-y-4">
