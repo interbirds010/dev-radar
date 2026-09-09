@@ -4,6 +4,7 @@ import { handoffReady } from './utils/handoff'
 import { useHandoff } from './composables/useHandoff'
 import { useWorkContextEditor } from './composables/useWorkContextEditor'
 import { useRecentCommits } from './composables/useRecentCommits'
+import { useQuickActions } from './composables/useQuickActions'
 import { buildPersonalWorkOverview } from './utils/work-overview'
 import { buildAttentionQueue, type AttentionQueueItem, type AttentionReasonSource } from './utils/attention-queue'
 import { buildSeenStateInput, compareSeenState, createSeenStateSession, type SeenStateSession as DetailSeenStateSession } from './utils/seen-state'
@@ -31,6 +32,7 @@ const detailDialog = ref<HTMLDialogElement | null>(null)
 const detailProjectId = ref<string | null>(null)
 const detailSeenSession = ref<DetailSeenStateSession | null>(null)
 const recentCommits = useRecentCommits()
+const quickActions = useQuickActions()
 const editor = useWorkContextEditor()
 const canHandoff = computed(() => handoffReady(projects.status, projects.githubStatus, projects.healthStatus, workContexts.status))
 
@@ -140,6 +142,7 @@ function closeChanges(): void {
 }
 
 async function openProjectDetail(project: ProjectOverview): Promise<void> {
+  quickActions.reset()
   detailProjectId.value = project.id
   detailSeenSession.value = createSeenStateSession(
     seenStateByRepositoryId.value.get(project.id) ?? null,
@@ -157,7 +160,16 @@ function closeProjectDetail(): void {
   detailProjectId.value = null
   detailSeenSession.value = null
   recentCommits.reset()
+  quickActions.reset()
   if (projectId && snapshot && seenStates.status !== 'unavailable') void seenStates.save(projectId, snapshot).catch(() => undefined)
+}
+
+function runQuickAction(action: 'vscode' | 'folder' | 'terminal' | 'runtime-url' | 'github'): void {
+  if (detailProject.value) void quickActions.run(detailProject.value.id, action)
+}
+
+function copyDetailPath(): void {
+  if (detailProject.value) void quickActions.copyPath(detailProject.value.path, text => navigator.clipboard.writeText(text))
 }
 
 function currentSeenState(project: ProjectOverview): SeenStateInput {
@@ -1174,6 +1186,35 @@ watch(
           <button autofocus type="button" class="min-h-10 shrink-0 rounded-lg border border-line px-3 text-sm focus:ring-2 focus:ring-accent" @click="closeProjectDetail">닫기</button>
         </header>
 
+        <section class="mt-4 rounded-xl border border-accent/20 bg-accent/[0.035] p-3.5" :aria-label="`${detailProject.name} 빠른 실행`">
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-semibold text-ink">빠른 실행</h3>
+              <p class="mt-1 text-[11px] text-muted">현재 프로젝트의 확인된 위치와 연결 정보만 사용합니다.</p>
+            </div>
+            <span class="font-mono text-[10px] uppercase text-slate-500">Open · move · copy</span>
+          </div>
+          <div class="mt-3 flex flex-wrap gap-2">
+            <button type="button" class="min-h-9 rounded-lg border border-accent/25 bg-accent/[0.07] px-3 text-xs font-medium text-accent hover:bg-accent/[0.12] focus:ring-2 focus:ring-accent/40 disabled:cursor-wait disabled:opacity-50"
+              :disabled="Boolean(quickActions.activeAction.value)" @click="runQuickAction('vscode')">{{ quickActions.activeAction.value === 'vscode' ? '여는 중...' : 'VS Code에서 열기' }}</button>
+            <button type="button" class="min-h-9 rounded-lg border border-line px-3 text-xs text-ink hover:border-accent/50 focus:ring-2 focus:ring-accent/40 disabled:cursor-wait disabled:opacity-50"
+              :disabled="Boolean(quickActions.activeAction.value)" @click="runQuickAction('folder')">{{ quickActions.activeAction.value === 'folder' ? '여는 중...' : '폴더 열기' }}</button>
+            <button type="button" class="min-h-9 rounded-lg border border-line px-3 text-xs text-ink hover:border-accent/50 focus:ring-2 focus:ring-accent/40 disabled:cursor-wait disabled:opacity-50"
+              :disabled="Boolean(quickActions.activeAction.value)" @click="runQuickAction('terminal')">{{ quickActions.activeAction.value === 'terminal' ? '여는 중...' : '터미널 열기' }}</button>
+            <button type="button" class="min-h-9 rounded-lg border border-line px-3 text-xs text-ink hover:border-accent/50 focus:ring-2 focus:ring-accent/40 disabled:opacity-40"
+              :disabled="Boolean(quickActions.activeAction.value) || !detailProject.runtime.primaryUrl" :title="detailProject.runtime.primaryUrl ? '감지된 localhost 앱 열기' : '실행 중인 앱 주소가 없습니다.'" @click="runQuickAction('runtime-url')">{{ quickActions.activeAction.value === 'runtime-url' ? '여는 중...' : '실행 중인 앱 열기' }}</button>
+            <button type="button" class="min-h-9 rounded-lg border border-line px-3 text-xs text-ink hover:border-accent/50 focus:ring-2 focus:ring-accent/40 disabled:opacity-40"
+              :disabled="Boolean(quickActions.activeAction.value) || githubFor(detailProject.id)?.status !== 'available' || !githubFor(detailProject.id)?.repository?.url" :title="githubFor(detailProject.id)?.status === 'available' ? '확인된 GitHub 저장소 열기' : '연결된 GitHub 저장소가 없습니다.'" @click="runQuickAction('github')">{{ quickActions.activeAction.value === 'github' ? '여는 중...' : 'GitHub 열기' }}</button>
+            <button type="button" class="min-h-9 rounded-lg border border-line px-3 text-xs text-ink hover:border-accent/50 focus:ring-2 focus:ring-accent/40 disabled:cursor-wait disabled:opacity-50"
+              :disabled="Boolean(quickActions.activeAction.value)" @click="copyDetailPath">{{ quickActions.activeAction.value === 'copy-path' ? '복사 중...' : quickActions.feedback.value?.tone === 'success' && quickActions.feedback.value.message === '프로젝트 경로를 복사했습니다.' ? '복사됨' : '경로 복사' }}</button>
+            <button type="button" class="min-h-9 rounded-lg border border-accent/25 bg-accent/[0.07] px-3 text-xs font-medium text-accent hover:bg-accent/[0.12] focus:ring-2 focus:ring-accent/40 disabled:opacity-50"
+              :disabled="!canHandoff || Boolean(quickActions.activeAction.value)" @click="openHandoff(detailProject.id)">Codex 작업 이어가기</button>
+          </div>
+          <p v-if="quickActions.feedback.value" class="mt-2 text-xs" :class="quickActions.feedback.value.tone === 'success' ? 'text-accent' : 'text-rose-300'" role="status" aria-live="polite">
+            {{ quickActions.feedback.value.message }}
+          </p>
+        </section>
+
         <section class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" :aria-label="`${detailProject.name} 핵심 상태`">
           <div class="rounded-lg border border-line bg-black/15 p-3">
             <p class="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-500">Runtime</p>
@@ -1296,11 +1337,6 @@ watch(
               <p v-else class="mt-3 rounded-lg border border-dashed border-line p-4 text-xs text-muted">{{ workContextEmptyLabel('아직 작업 문맥이 없습니다.') }}</p>
             </section>
 
-            <section class="rounded-xl border border-accent/20 bg-accent/[0.04] p-4" :aria-label="`${detailProject.name} Codex Handoff`">
-              <h3 class="text-sm font-semibold">Codex Handoff</h3>
-              <p class="mt-1 text-xs leading-5 text-muted">현재 자동 감지 상태와 Work Context를 미리보고 복사합니다. 자동 전송하지 않습니다.</p>
-              <button type="button" class="mt-3 min-h-10 rounded-lg border border-accent/30 bg-accent/10 px-4 text-sm font-medium text-accent focus:ring-2 focus:ring-accent/40 disabled:opacity-50" :disabled="!canHandoff" @click="openHandoff(detailProject.id)">Codex 작업 이어가기</button>
-            </section>
           </div>
         </div>
       </template>

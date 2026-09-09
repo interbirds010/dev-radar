@@ -91,6 +91,13 @@ export interface ProjectOverview extends ProjectSummary {
   runtime: RuntimeSummary
 }
 
+export type ProjectOpenAction = 'vscode' | 'folder' | 'terminal' | 'runtime-url' | 'github'
+
+export interface ProjectOpenActionResponse {
+  ok: true
+  action: ProjectOpenAction
+}
+
 export type GitHubAvailability =
   | 'available'
   | 'unavailable'

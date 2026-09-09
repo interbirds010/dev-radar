@@ -4,6 +4,7 @@ import type { GitHubOverviewResponse, GitStatusSummary, ProjectDiscoveryResponse
 import { createAgentApp } from './app.js'
 import { WorkContextStorageError, type WorkContextStorage } from './work-context-storage.js'
 import { SeenStateStorageError, type SeenStateStorage } from './seen-state-storage.js'
+import { QuickActionError, type QuickActionInput, type QuickActionService } from './quick-action.js'
 
 const projectsResponse: ProjectDiscoveryResponse = {
   scanRoot: 'C:\\Users\\dev\\Documents',
@@ -224,6 +225,67 @@ describe('DevRadar agent', () => {
     expect(recentCommitInspections).toBe(1)
     expect((await request(createAgentApp({ projectDiscovery: { getProjects: async () => projectsResponse } }).callback())
       .get('/projects/missing/recent-commits')).status).toBe(404)
+  })
+
+  it('accepts only allowlisted open actions for a currently discovered project', async () => {
+    const calls: QuickActionInput[] = []
+    const quickActions: QuickActionService = { execute: async input => { calls.push(input); return { ok: true, action: input.action } } }
+    const app = createAgentApp({ projectDiscovery: { getProjects: async () => projectsResponse }, quickActions }).callback()
+
+    for (const action of ['vscode', 'folder', 'terminal'] as const) {
+      const response = await request(app).post('/projects/repo_123/actions/open').send({ action })
+      expect(response.status).toBe(200)
+      expect(response.body).toEqual({ ok: true, action })
+    }
+    expect(calls.map(call => [call.action, call.project.id, call.project.path])).toEqual([
+      ['vscode', 'repo_123', 'C:\\Users\\dev\\Documents\\DevRadar'],
+      ['folder', 'repo_123', 'C:\\Users\\dev\\Documents\\DevRadar'],
+      ['terminal', 'repo_123', 'C:\\Users\\dev\\Documents\\DevRadar'],
+    ])
+  })
+
+  it('resolves Runtime and GitHub launch targets from current server metadata', async () => {
+    const calls: QuickActionInput[] = []
+    const quickActions: QuickActionService = { execute: async input => { calls.push(input); return { ok: true, action: input.action } } }
+    const githubAvailable: GitHubOverviewResponse = { ...githubBatch, projects: [{
+      ...githubBatch.projects[0]!, status: 'available', authenticated: true,
+      repository: { owner: 'interbirds010', name: 'dev-radar', url: 'https://github.com/interbirds010/dev-radar', defaultBranch: 'main' },
+    }] }
+    const app = createAgentApp({
+      projectDiscovery: { getProjects: async () => projectsResponse }, quickActions,
+      runtime: { inspectProjects: async () => runtimeBatch },
+      gitStatus: { inspectProjects: async () => ({ statuses: [gitStatus], durationMs: 1, cached: true }) },
+      github: { inspectProjects: async () => githubAvailable },
+    }).callback()
+
+    expect((await request(app).post('/projects/repo_123/actions/open').send({ action: 'runtime-url' })).status).toBe(200)
+    expect((await request(app).post('/projects/repo_123/actions/open').send({ action: 'github' })).status).toBe(200)
+    expect(calls[0]?.runtime?.primaryUrl).toBe('http://localhost:3001')
+    expect(calls[1]?.github?.repository?.url).toBe('https://github.com/interbirds010/dev-radar')
+  })
+
+  it('rejects unknown projects, actions and all client-supplied launch targets', async () => {
+    let calls = 0
+    const quickActions: QuickActionService = { execute: async input => { calls += 1; return { ok: true, action: input.action } } }
+    const app = createAgentApp({ projectDiscovery: { getProjects: async () => projectsResponse }, quickActions }).callback()
+
+    expect((await request(app).post('/projects/missing/actions/open').send({ action: 'folder' })).status).toBe(404)
+    expect((await request(app).post('/projects/repo_123/actions/open').send({ action: 'shell' })).status).toBe(400)
+    for (const field of ['path', 'executable', 'args', 'url']) {
+      const response = await request(app).post('/projects/repo_123/actions/open').send({ action: 'folder', [field]: 'untrusted' })
+      expect(response.status).toBe(400)
+      expect(response.body).toEqual({ error: { code: 'invalid_request', message: 'Invalid request' } })
+    }
+    expect(calls).toBe(0)
+  })
+
+  it('returns a safe action error without exposing raw launcher details', async () => {
+    const quickActions: QuickActionService = { execute: async () => { throw new QuickActionError('action_unavailable', '터미널을 열 수 없습니다.') } }
+    const response = await request(createAgentApp({ projectDiscovery: { getProjects: async () => projectsResponse }, quickActions }).callback())
+      .post('/projects/repo_123/actions/open').send({ action: 'terminal' })
+    expect(response.status).toBe(409)
+    expect(response.body).toEqual({ error: { code: 'action_unavailable', message: '터미널을 열 수 없습니다.' } })
+    expect(JSON.stringify(response.body)).not.toContain('Users')
   })
 
   it('reads, saves, updates action state and deletes Work Context by project ID', async () => {

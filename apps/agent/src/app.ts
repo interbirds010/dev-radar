@@ -3,8 +3,11 @@ import Koa from 'koa'
 import type {
   AgentHealth,
   GitHubOverviewResponse,
+  GitHubSummary,
   ProjectHealthOverviewResponse,
+  ProjectOpenAction,
   ProjectOverviewResponse,
+  RuntimeSummary,
   SeenStateInput,
 } from '@dev-radar/shared'
 import {
@@ -39,6 +42,7 @@ import { parseWorkContextInput } from './work-context-validation.js'
 import { inspectProjectIdentity } from './project-identity.js'
 import { createRecentCommitsInspector, type RecentCommitsInspector } from './recent-commits.js'
 import { createSeenStateStorage, SeenStateStorageError, type SeenStateStorage } from './seen-state-storage.js'
+import { createQuickActionService, QuickActionError, type QuickActionService } from './quick-action.js'
 
 export interface AgentAppOptions {
   projectDiscovery?: ProjectDiscoveryService
@@ -50,6 +54,7 @@ export interface AgentAppOptions {
   projectIdentity?: typeof inspectProjectIdentity
   recentCommits?: RecentCommitsInspector
   seenStates?: SeenStateStorage
+  quickActions?: QuickActionService
 }
 
 export function createAgentApp(options: AgentAppOptions = {}): Koa {
@@ -82,13 +87,14 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
   const projectIdentity = options.projectIdentity ?? inspectProjectIdentity
   const recentCommits = options.recentCommits ?? createRecentCommitsInspector(gitAdapter)
   const seenStates = options.seenStates ?? createSeenStateStorage({ dataDirectory: WORK_CONTEXT_DATA_DIR, now })
+  const quickActions = options.quickActions ?? createQuickActionService()
   app.use(
     cors({
       origin: (context) => {
         const origin = context.get('Origin')
         return isDashboardOriginAllowed(origin) ? origin : ''
       },
-      allowMethods: ['GET', 'PUT', 'DELETE'],
+      allowMethods: ['GET', 'POST', 'PUT', 'DELETE'],
       allowHeaders: ['Content-Type'],
     }),
   )
@@ -234,6 +240,32 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
       return
     }
 
+    const openActionMatch = context.path.match(/^\/projects\/([^/]+)\/actions\/open$/)
+    if (context.method === 'POST' && openActionMatch) {
+      const projectId = decodeURIComponent(openActionMatch[1]!)
+      const action = parseProjectOpenAction(await readJsonBody(context.req))
+      const discovery = await projectDiscovery.getProjects()
+      const project = discovery.projects.find(item => item.id === projectId)
+      if (!project) {
+        context.status = 404
+        context.body = { error: { code: 'project_not_found', message: 'Project not found' } }
+        return
+      }
+
+      let runtimeSummary: RuntimeSummary | undefined
+      let githubSummary: GitHubSummary | undefined
+      if (action === 'runtime-url') {
+        runtimeSummary = (await runtime.inspectProjects([project])).statuses[0]
+      }
+      if (action === 'github') {
+        const inspection = await gitStatus.inspectProjects([project])
+        githubSummary = (await github.inspectProjects([project], inspection.statuses)).projects[0]
+      }
+      context.status = 200
+      context.body = await quickActions.execute({ action, project, runtime: runtimeSummary, github: githubSummary })
+      return
+    }
+
     const workContextMatch = context.path.match(/^\/work-contexts\/([^/]+)$/)
     if (workContextMatch) {
       const projectId = decodeURIComponent(workContextMatch[1]!)
@@ -279,11 +311,30 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
         context.body = { error: { code: `storage_${error.code}`, message: 'Seen state storage is unavailable' } }
         return
       }
+      if (error instanceof QuickActionError) {
+        context.status = 409
+        context.body = { error: { code: error.code, message: error.safeMessage } }
+        return
+      }
+      if ((error instanceof TypeError || error instanceof URIError) && context.path.includes('/actions/open')) {
+        context.status = 400
+        context.body = { error: { code: 'invalid_request', message: 'Invalid request' } }
+        return
+      }
       throw error
     }
   })
 
   return app
+}
+
+function parseProjectOpenAction(input: unknown): ProjectOpenAction {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new TypeError('Invalid action request')
+  const keys = Object.keys(input)
+  if (keys.length !== 1 || keys[0] !== 'action') throw new TypeError('Invalid action request')
+  const action = (input as { action?: unknown }).action
+  if (typeof action !== 'string' || !['vscode', 'folder', 'terminal', 'runtime-url', 'github'].includes(action)) throw new TypeError('Invalid action request')
+  return action as ProjectOpenAction
 }
 
 async function readJsonBody(request: Koa.Request['req']): Promise<unknown> {
