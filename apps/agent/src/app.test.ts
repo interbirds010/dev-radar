@@ -101,7 +101,12 @@ describe('DevRadar agent', () => {
     expect(response.status).toBe(200)
     expect(response.body).toEqual({
       ...projectsResponse,
-      projects: [{ ...projectsResponse.projects[0], git: gitStatus, runtime: runtimeStatus }],
+      projects: [{
+        ...projectsResponse.projects[0],
+        identity: { category: null, stack: [] },
+        git: gitStatus,
+        runtime: runtimeStatus,
+      }],
       gitDurationMs: 4.2,
       gitCached: false,
       runtimeDurationMs: 8.4,

@@ -10,6 +10,13 @@ export interface ProjectSummary {
   path: string
 }
 
+export type ProjectCategory = 'frontend' | 'fullstack' | 'backend' | 'agent' | 'tool' | 'automation'
+
+export interface ProjectIdentitySummary {
+  category: ProjectCategory | null
+  stack: string[]
+}
+
 export interface GitHeadSummary {
   sha: string
   shortSha: string
@@ -23,6 +30,14 @@ export interface GitWorkingTreeSummary {
   modified: number
   untracked: number
   conflicted: number
+  files?: GitChangedFileSummary[]
+}
+
+export type GitFileStatus = 'modified' | 'added' | 'untracked' | 'staged' | 'deleted' | 'conflicted'
+
+export interface GitChangedFileSummary {
+  path: string
+  statuses: GitFileStatus[]
 }
 
 export interface GitUpstreamSummary {
@@ -65,6 +80,7 @@ export interface RuntimeSummary {
 }
 
 export interface ProjectOverview extends ProjectSummary {
+  identity?: ProjectIdentitySummary
   git: GitStatusSummary
   runtime: RuntimeSummary
 }

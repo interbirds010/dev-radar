@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { WORK_CONTEXT_LIMITS, type GitHubSummary, type ProjectHealthSummary, type ProjectOverview, type WorkContext } from '@dev-radar/shared'
+import { WORK_CONTEXT_LIMITS, type GitChangedFileSummary, type GitFileStatus, type GitHubSummary, type ProjectHealthSummary, type ProjectOverview, type WorkContext } from '@dev-radar/shared'
 import { handoffReady } from './utils/handoff'
 import { useHandoff } from './composables/useHandoff'
 import { useWorkContextEditor } from './composables/useWorkContextEditor'
@@ -21,6 +21,8 @@ const sortBy = ref<ProjectSort>('health')
 const handoff = useHandoff()
 const handoffDialog = ref<HTMLDialogElement | null>(null)
 const workContextDialog = ref<HTMLDialogElement | null>(null)
+const changesDialog = ref<HTMLDialogElement | null>(null)
+const changesProject = ref<ProjectOverview | null>(null)
 const editor = useWorkContextEditor()
 const canHandoff = computed(() => handoffReady(projects.status, projects.githubStatus, projects.healthStatus, workContexts.status))
 
@@ -101,7 +103,52 @@ function branchLabel(project: NonNullable<typeof projects.discovery>['projects']
 
 function changeCount(project: NonNullable<typeof projects.discovery>['projects'][number]): number {
   const tree = project.git.workingTree
-  return tree ? tree.staged + tree.modified + tree.untracked + tree.conflicted : 0
+  return tree?.files?.length ?? (tree ? tree.staged + tree.modified + tree.untracked + tree.conflicted : 0)
+}
+
+function changedFiles(project: ProjectOverview): GitChangedFileSummary[] {
+  return project.git.workingTree?.files ?? []
+}
+
+function openChanges(project: ProjectOverview): void {
+  if (!changedFiles(project).length) return
+  changesProject.value = project
+  nextTick(() => changesDialog.value?.showModal())
+}
+
+function closeChanges(): void {
+  changesDialog.value?.close()
+  changesProject.value = null
+}
+
+function fileStatusLabel(status: GitFileStatus): string {
+  return {
+    modified: '수정됨', added: '추가됨', untracked: '추적 안 됨', staged: 'Staged', deleted: '삭제됨', conflicted: '충돌',
+  }[status]
+}
+
+function fileStatusTone(status: GitFileStatus): string {
+  if (status === 'conflicted') return 'border-rose-400/25 bg-rose-400/10 text-rose-200'
+  if (status === 'deleted') return 'border-rose-300/20 bg-rose-300/[0.07] text-rose-300'
+  if (status === 'untracked' || status === 'added') return 'border-accent/20 bg-accent/[0.07] text-accent'
+  if (status === 'staged') return 'border-sky-300/20 bg-sky-300/[0.07] text-sky-200'
+  return 'border-amber-300/20 bg-amber-300/[0.07] text-amber-200'
+}
+
+function categoryLabel(project: ProjectOverview): string | null {
+  const category = project.identity?.category
+  if (!category) return null
+  return { frontend: 'Frontend', fullstack: 'Fullstack', backend: 'Backend', agent: 'Agent', tool: 'Tool', automation: 'Automation' }[category]
+}
+
+function categoryTone(project: ProjectOverview): string {
+  const category = project.identity?.category
+  if (category === 'frontend') return 'border-violet-300/20 bg-violet-300/[0.07] text-violet-200'
+  if (category === 'fullstack') return 'border-sky-300/20 bg-sky-300/[0.07] text-sky-200'
+  if (category === 'backend') return 'border-orange-300/20 bg-orange-300/[0.07] text-orange-200'
+  if (category === 'agent') return 'border-fuchsia-300/20 bg-fuchsia-300/[0.07] text-fuchsia-200'
+  if (category === 'automation') return 'border-cyan-300/20 bg-cyan-300/[0.07] text-cyan-200'
+  return 'border-line bg-white/[0.025] text-muted'
 }
 
 function changeSummary(project: NonNullable<typeof projects.discovery>['projects'][number]): string {
@@ -253,9 +300,10 @@ async function clearWorkContext(): Promise<void> {
   } catch { editor.saveStatus.value = 'failed' }
 }
 
-function refreshAll(): void {
-  void projects.loadProjects(true)
-  void workContexts.load()
+async function refreshAll(): Promise<void> {
+  await agent.checkHealth()
+  if (agent.status !== 'connected') return
+  await Promise.all([projects.loadProjects(true), workContexts.load()])
 }
 
 function healthTone(health: ProjectHealthSummary | undefined): string {
@@ -367,7 +415,7 @@ watch(
 <template>
   <div class="min-h-screen">
     <header class="border-b border-line/80">
-      <div class="mx-auto flex h-16 max-w-7xl items-center justify-between px-5 sm:px-8">
+      <div class="mx-auto flex min-h-16 max-w-7xl items-center justify-between gap-3 px-5 py-2 sm:px-8">
         <div class="flex items-center gap-3">
           <div class="grid h-8 w-8 place-items-center rounded-lg border border-accent/30 bg-accent/10" aria-hidden="true">
             <svg class="h-4 w-4 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -377,11 +425,23 @@ watch(
           </div>
           <span class="text-sm font-semibold tracking-wide text-ink">DevRadar</span>
         </div>
-        <div class="text-right">
-          <span class="block font-mono text-xs uppercase tracking-[0.16em] text-muted">로컬 + GitHub</span>
-          <time v-if="projects.lastUpdatedAt" class="mt-0.5 hidden text-xs text-slate-500 sm:block" :datetime="projects.lastUpdatedAt.toISOString()">
-            마지막 확인 {{ projects.lastUpdatedAt.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) }}
-          </time>
+        <div
+          class="flex shrink-0 items-center gap-2 rounded-lg border px-2.5 py-1.5"
+          :class="agent.status === 'disconnected' ? 'border-rose-400/30 bg-rose-400/[0.08]' : 'border-line bg-black/10'"
+          :title="statusMessage"
+        >
+          <div class="min-w-0 text-right">
+            <span class="flex items-center justify-end gap-1.5 text-xs font-medium" :class="agent.status === 'connected' ? 'text-accent' : agent.status === 'disconnected' ? 'text-rose-300' : 'text-muted'" role="status" aria-live="polite">
+              <span class="h-1.5 w-1.5 rounded-full" :class="agent.status === 'connected' ? 'bg-accent' : agent.status === 'disconnected' ? 'bg-rose-300' : 'animate-pulse bg-muted'" aria-hidden="true" />
+              Agent {{ statusLabel }}
+            </span>
+            <time v-if="agent.lastCheckedAt" class="mt-0.5 block text-[10px] text-slate-500" :datetime="agent.lastCheckedAt.toISOString()">
+              마지막 확인 {{ agent.lastCheckedAt.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) }}
+            </time>
+          </div>
+          <button type="button" class="min-h-8 rounded-md border border-line px-2 text-[11px] text-ink hover:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/40" @click="refreshAll">
+            새로고침
+          </button>
         </div>
       </div>
     </header>
@@ -534,49 +594,7 @@ watch(
         </div>
       </section>
 
-      <div class="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,0.72fr)_minmax(0,1.28fr)]">
-        <section class="min-w-0 rounded-2xl border border-line bg-panel/90 p-6 shadow-panel" aria-labelledby="agent-status-heading">
-          <div class="flex items-start justify-between gap-4">
-            <div>
-              <p class="font-mono text-xs uppercase tracking-[0.18em] text-muted">로컬 에이전트</p>
-              <h2 id="agent-status-heading" class="mt-2 text-lg font-medium text-ink">연결 상태</h2>
-            </div>
-            <span
-              class="inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-medium"
-              :class="agent.status === 'connected'
-                ? 'border-accent/25 bg-accent/10 text-accent'
-                : agent.status === 'disconnected'
-                  ? 'border-rose-400/20 bg-rose-400/10 text-rose-300'
-                  : 'border-line bg-white/[0.03] text-muted'"
-              role="status"
-              aria-live="polite"
-            >
-              <span
-                class="h-1.5 w-1.5 rounded-full"
-                :class="agent.status === 'connected' ? 'bg-accent' : agent.status === 'disconnected' ? 'bg-rose-300' : 'animate-pulse bg-muted'"
-                aria-hidden="true"
-              />
-              {{ statusLabel }}
-            </span>
-          </div>
-
-          <div class="mt-12 border-t border-line pt-5">
-            <p class="text-sm leading-6 text-muted">{{ statusMessage }}</p>
-            <button
-              class="mt-4 inline-flex min-h-10 items-center gap-2 rounded-lg border border-line bg-white/[0.025] px-3.5 text-sm font-medium text-ink transition hover:border-slate-500 hover:bg-white/[0.05] focus:outline-none focus:ring-2 focus:ring-accent/40"
-              type="button"
-              @click="agent.checkHealth"
-            >
-              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                <path d="M20 7v5h-5" />
-                <path d="M4 17v-5h5" />
-                <path d="M6.1 9A7 7 0 0 1 18 6l2 2M17.9 15A7 7 0 0 1 6 18l-2-2" />
-              </svg>
-              다시 확인
-            </button>
-          </div>
-        </section>
-
+      <div class="min-w-0">
         <section class="min-h-72 min-w-0 rounded-2xl border border-line bg-panel/90 p-6 shadow-panel" aria-labelledby="projects-heading">
           <div class="flex items-center justify-between gap-4">
             <div>
@@ -684,6 +702,14 @@ watch(
                   </div>
                   <div class="min-w-0">
                     <p class="truncate text-sm font-semibold text-ink">{{ project.name }}</p>
+                    <div v-if="categoryLabel(project) || project.identity?.stack.length" class="mt-1.5 flex min-w-0 flex-wrap items-center gap-2">
+                      <span v-if="categoryLabel(project)" class="rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em]" :class="categoryTone(project)">
+                        {{ categoryLabel(project) }}
+                      </span>
+                      <span v-if="project.identity?.stack.length" class="truncate text-xs text-slate-400" :title="project.identity.stack.join(' · ')">
+                        {{ project.identity.stack.join(' · ') }}
+                      </span>
+                    </div>
                   </div>
                 </div>
 
@@ -792,6 +818,32 @@ watch(
                 </div>
               </section>
 
+              <section v-if="project.git.available && project.git.head" class="mt-4 border-t border-line/80 pt-3" :aria-label="`${project.name} 최근 Git 활동`">
+                <p class="font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-slate-500">최근 Git 활동</p>
+                <div class="mt-2 flex min-w-0 items-baseline gap-2">
+                  <time class="shrink-0 text-xs text-muted" :datetime="project.git.head.committedAt">{{ relativeCommitTime(project.git.head.committedAt) }}</time>
+                  <span class="truncate text-sm text-ink" :title="project.git.head.subject">{{ project.git.head.subject }}</span>
+                </div>
+              </section>
+
+              <section v-if="project.git.available && project.git.workingTree && !project.git.workingTree.clean" class="mt-4 border-t border-line/80 pt-3" :aria-label="`${project.name} 변경 사항`">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p class="font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-amber-200">변경 사항 {{ changeCount(project) }}개</p>
+                    <p class="mt-1 text-xs text-muted">{{ changeSummary(project) }}</p>
+                  </div>
+                  <button
+                    v-if="changedFiles(project).length"
+                    type="button"
+                    class="min-h-9 rounded-lg border border-amber-300/20 bg-amber-300/[0.06] px-3 text-xs font-medium text-amber-100 hover:bg-amber-300/[0.1] focus:outline-none focus:ring-2 focus:ring-amber-300/30"
+                    :aria-label="`${project.name} 변경 파일 ${changedFiles(project).length}개 보기`"
+                    @click="openChanges(project)"
+                  >
+                    파일 보기
+                  </button>
+                </div>
+              </section>
+
               <p class="mt-4 border-t border-line/80 pt-3 font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-slate-500">자동 감지 상세</p>
               <p class="mt-3 font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-slate-500">로컬 상태</p>
               <div class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line/80 pt-3">
@@ -823,24 +875,12 @@ watch(
                 </div>
               </div>
 
-              <div v-if="project.git.available" class="mt-3 grid gap-3 border-t border-line/60 pt-3 sm:grid-cols-[0.72fr_1.28fr]">
+              <div v-if="project.git.available" class="mt-3 border-t border-line/60 pt-3">
                 <div>
                   <p class="font-mono text-xs uppercase tracking-[0.12em] text-muted">브랜치</p>
                   <p class="mt-1 truncate font-mono text-sm text-ink">{{ branchLabel(project) }}</p>
                   <p class="mt-1 text-xs text-muted">{{ changeSummary(project) }}</p>
                 </div>
-
-                <div v-if="project.git.head" class="min-w-0">
-                  <p class="font-mono text-xs uppercase tracking-[0.12em] text-muted">최근 커밋</p>
-                  <div class="mt-1 flex min-w-0 items-baseline gap-2">
-                    <span class="shrink-0 font-mono text-sm text-accent">{{ project.git.head.shortSha }}</span>
-                    <span class="truncate text-sm text-ink" :title="project.git.head.subject">{{ project.git.head.subject }}</span>
-                  </div>
-                  <time class="mt-1 block text-xs text-muted" :datetime="project.git.head.committedAt">
-                    {{ relativeCommitTime(project.git.head.committedAt) }}
-                  </time>
-                </div>
-                <div v-else class="text-sm text-muted">아직 커밋이 없습니다.</div>
               </div>
 
               <div v-if="project.git.available" class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line/60 pt-3 text-xs text-muted">
@@ -973,6 +1013,30 @@ watch(
         </section>
       </div>
     </main>
+    <dialog ref="changesDialog" aria-labelledby="changes-title" aria-describedby="changes-description"
+      class="m-auto max-h-[88dvh] w-[calc(100%_-_2rem)] max-w-2xl overflow-y-auto rounded-xl border border-line bg-[#0d1218] p-5 text-ink shadow-panel backdrop:bg-black/70"
+      @cancel.prevent="closeChanges">
+      <template v-if="changesProject">
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-amber-200">Git working tree</p>
+            <h2 id="changes-title" class="mt-1 break-words text-lg font-semibold">변경 파일 · {{ changesProject.name }}</h2>
+          </div>
+          <button autofocus type="button" class="min-h-10 shrink-0 rounded-lg border border-line px-3 text-sm focus:ring-2 focus:ring-accent" @click="closeChanges">닫기</button>
+        </div>
+        <p id="changes-description" class="mt-2 text-xs leading-5 text-muted">파일 상태와 저장소 기준 상대 경로만 표시합니다. 파일 내용과 diff는 읽거나 표시하지 않습니다.</p>
+        <ul class="mt-4 divide-y divide-line/70 overflow-hidden rounded-lg border border-line/80">
+          <li v-for="file in changedFiles(changesProject)" :key="`${file.path}:${file.statuses.join(',')}`" class="px-3 py-3 sm:flex sm:items-start sm:gap-3">
+            <div class="flex shrink-0 flex-wrap gap-1.5 sm:w-40">
+              <span v-for="status in file.statuses" :key="status" class="rounded-md border px-2 py-0.5 text-[10px] font-medium" :class="fileStatusTone(status)">
+                {{ fileStatusLabel(status) }}
+              </span>
+            </div>
+            <p class="mt-2 min-w-0 break-all font-mono text-xs leading-5 text-ink sm:mt-0">{{ file.path }}</p>
+          </li>
+        </ul>
+      </template>
+    </dialog>
     <dialog ref="workContextDialog" aria-labelledby="work-context-title" aria-describedby="work-context-description"
       class="m-auto max-h-[92dvh] w-[calc(100%_-_2rem)] max-w-3xl overflow-y-auto rounded-xl border border-line bg-[#0d1218] p-5 text-ink shadow-panel backdrop:bg-black/70"
       @cancel.prevent="requestCloseWorkContext">

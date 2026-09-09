@@ -68,6 +68,7 @@ describe('Git inspector integration', () => {
       modified: 0,
       untracked: 0,
       conflicted: 0,
+      files: [],
     })
     expect(result.originUrl).toBeNull()
     expect(result.upstream).toBeNull()
@@ -88,6 +89,11 @@ describe('Git inspector integration', () => {
       modified: 1,
       untracked: 1,
       conflicted: 0,
+      files: [
+        { path: 'README.md', statuses: ['modified'] },
+        { path: 'staged.txt', statuses: ['staged', 'added'] },
+        { path: 'untracked.txt', statuses: ['untracked'] },
+      ],
     })
   })
 
@@ -148,7 +154,20 @@ describe('Git metadata parsing and security', () => {
       modified: 0,
       untracked: 0,
       conflicted: 1,
+      files: [
+        { path: 'conflict.txt', statuses: ['conflicted'] },
+        { path: 'renamed.txt', statuses: ['staged'] },
+      ],
     })
+  })
+
+  it('keeps staged, deleted, modified, and untracked file states repository-relative', () => {
+    expect(parsePorcelainStatus('A  added.txt\0 D removed.txt\0MM both.txt\0?? new.txt\0 M C:\\outside.txt\0').files).toEqual([
+      { path: 'added.txt', statuses: ['staged', 'added'] },
+      { path: 'removed.txt', statuses: ['deleted'] },
+      { path: 'both.txt', statuses: ['staged', 'modified'] },
+      { path: 'new.txt', statuses: ['untracked'] },
+    ])
   })
 
   it('removes credentials, query, and fragment data from remote URLs', () => {

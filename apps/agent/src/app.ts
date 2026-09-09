@@ -35,6 +35,7 @@ import { createPowerShellRunner, createWindowsRuntimeAdapter } from './process-a
 import { createRuntimeService, type RuntimeService } from './runtime-service.js'
 import { createWorkContextStorage, WorkContextStorageError, type WorkContextStorage } from './work-context-storage.js'
 import { parseWorkContextInput } from './work-context-validation.js'
+import { inspectProjectIdentity } from './project-identity.js'
 
 export interface AgentAppOptions {
   projectDiscovery?: ProjectDiscoveryService
@@ -43,6 +44,7 @@ export interface AgentAppOptions {
   runtime?: RuntimeService
   now?: () => Date
   workContexts?: WorkContextStorage
+  projectIdentity?: typeof inspectProjectIdentity
 }
 
 export function createAgentApp(options: AgentAppOptions = {}): Koa {
@@ -71,6 +73,7 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
   })
   const now = options.now ?? (() => new Date())
   const workContexts = options.workContexts ?? createWorkContextStorage({ dataDirectory: WORK_CONTEXT_DATA_DIR, now })
+  const projectIdentity = options.projectIdentity ?? inspectProjectIdentity
   app.use(
     cors({
       origin: (context) => {
@@ -99,9 +102,10 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
     if (context.method === 'GET' && context.path === '/projects') {
       const discovery = await projectDiscovery.getProjects()
       const force = context.query.refresh === '1'
-      const [inspection, runtimeInspection] = await Promise.all([
+      const [inspection, runtimeInspection, identities] = await Promise.all([
         gitStatus.inspectProjects(discovery.projects, { force }),
         runtime.inspectProjects(discovery.projects, { force }),
+        Promise.all(discovery.projects.map(projectIdentity)),
       ])
       const statusByRepositoryId = new Map(
         inspection.statuses.map((status) => [status.repositoryId, status]),
@@ -111,8 +115,9 @@ export function createAgentApp(options: AgentAppOptions = {}): Koa {
       )
       const response: ProjectOverviewResponse = {
         ...discovery,
-        projects: discovery.projects.map((project) => ({
+        projects: discovery.projects.map((project, index) => ({
           ...project,
+          identity: identities[index] ?? { category: null, stack: [] },
           git: statusByRepositoryId.get(project.id)!,
           runtime: runtimeByRepositoryId.get(project.id)!,
         })),

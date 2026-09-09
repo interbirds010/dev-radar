@@ -1,4 +1,6 @@
 import type {
+  GitChangedFileSummary,
+  GitFileStatus,
   GitHeadSummary,
   GitStatusSummary,
   GitWorkingTreeSummary,
@@ -87,23 +89,28 @@ export function parsePorcelainStatus(output: string): GitWorkingTreeSummary {
   let modified = 0
   let untracked = 0
   let conflicted = 0
+  const files: GitChangedFileSummary[] = []
   const entries = output.split('\0')
 
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index]
     if (!entry || entry.length < 3) continue
     const status = entry.slice(0, 2)
+    const path = normalizeRepositoryRelativePath(entry.slice(3))
 
     if (status === '??') {
       untracked += 1
+      if (path) files.push({ path, statuses: ['untracked'] })
       continue
     }
 
     if (conflictStatuses.has(status) || status.includes('U')) {
       conflicted += 1
+      if (path) files.push({ path, statuses: ['conflicted'] })
     } else {
       if (status[0] !== ' ') staged += 1
       if (status[1] !== ' ') modified += 1
+      if (path) files.push({ path, statuses: fileStatuses(status) })
     }
 
     if ('RC'.includes(status[0] ?? '') || 'RC'.includes(status[1] ?? '')) index += 1
@@ -115,7 +122,27 @@ export function parsePorcelainStatus(output: string): GitWorkingTreeSummary {
     modified,
     untracked,
     conflicted,
+    files,
   }
+}
+
+function fileStatuses(status: string): GitFileStatus[] {
+  const statuses: GitFileStatus[] = []
+  const indexStatus = status[0]
+  const workTreeStatus = status[1]
+
+  if (indexStatus !== ' ') statuses.push('staged')
+  if (indexStatus === 'A') statuses.push('added')
+  if (indexStatus === 'D' || workTreeStatus === 'D') statuses.push('deleted')
+  if (workTreeStatus !== ' ' && workTreeStatus !== 'D') statuses.push('modified')
+
+  return statuses
+}
+
+function normalizeRepositoryRelativePath(path: string): string | null {
+  const normalized = path.replaceAll('\\', '/').replace(/^\.\//, '')
+  if (!normalized || normalized.startsWith('/') || /^[a-z]:\//i.test(normalized)) return null
+  return normalized
 }
 
 export function sanitizeRemoteUrl(remoteUrl: string | null): string | null {
