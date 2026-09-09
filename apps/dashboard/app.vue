@@ -5,6 +5,7 @@ import { useHandoff } from './composables/useHandoff'
 import { useWorkContextEditor } from './composables/useWorkContextEditor'
 import { useRecentCommits } from './composables/useRecentCommits'
 import { buildPersonalWorkOverview } from './utils/work-overview'
+import { buildAttentionQueue, type AttentionQueueItem, type AttentionReasonSource } from './utils/attention-queue'
 import { buildSeenStateInput, compareSeenState, createSeenStateSession, type SeenStateSession as DetailSeenStateSession } from './utils/seen-state'
 import {
   selectProjects,
@@ -64,6 +65,14 @@ const healthByRepositoryId = computed(() => new Map(
 ))
 const workContextByRepositoryId = computed(() => new Map(workContexts.contexts.map(context => [context.projectId, context])))
 const seenStateByRepositoryId = computed(() => new Map(seenStates.states.map(state => [state.projectId, state])))
+const seenChangesByRepositoryId = computed(() => new Map(allProjects.value.map(project => [project.id, seenChangesFor(project)])))
+const attentionQueue = computed(() => buildAttentionQueue(
+  allProjects.value,
+  healthByRepositoryId.value,
+  githubByRepositoryId.value,
+  workContextByRepositoryId.value,
+  seenChangesByRepositoryId.value,
+))
 const workOverview = computed(() => buildPersonalWorkOverview(allProjects.value, workContexts.contexts, healthByRepositoryId.value))
 const workContextFormValid = computed(() => editor.draft.value.actions.length <= WORK_CONTEXT_LIMITS.actions
   && editor.draft.value.actions.every(action => action.text.trim().length > 0 && action.text.trim().length <= WORK_CONTEXT_LIMITS.actionText))
@@ -158,6 +167,32 @@ function currentSeenState(project: ProjectOverview): SeenStateInput {
 function seenChangesFor(project: ProjectOverview) {
   if (seenStates.status !== 'ready') return []
   return compareSeenState(seenStateByRepositoryId.value.get(project.id) ?? null, currentSeenState(project))
+}
+
+function openAttentionProject(item: AttentionQueueItem): void {
+  const project = allProjects.value.find(project => project.id === item.projectId)
+  if (project) void openProjectDetail(project)
+}
+
+function attentionCategoryLabel(item: AttentionQueueItem): string {
+  if (!item.category) return 'Project'
+  return { frontend: 'Frontend', fullstack: 'Fullstack', backend: 'Backend', agent: 'Agent', tool: 'Tool', automation: 'Automation' }[item.category] ?? 'Project'
+}
+
+function attentionTone(tier: AttentionQueueItem['tier']): string {
+  if (tier === 'automatic') return 'border-amber-300/25 bg-amber-300/[0.045] hover:border-amber-300/45'
+  if (tier === 'seen') return 'border-sky-300/20 bg-sky-300/[0.035] hover:border-sky-300/40'
+  return 'border-violet-300/25 bg-violet-300/[0.045] hover:border-violet-300/45'
+}
+
+function attentionSourceLabel(source: AttentionReasonSource): string {
+  return { automatic: '자동 감지', seen: '새 변화', user: '사용자 기록 · 막힌 점' }[source]
+}
+
+function attentionSourceTone(source: AttentionReasonSource): string {
+  if (source === 'automatic') return 'text-amber-200'
+  if (source === 'seen') return 'text-sky-200'
+  return 'text-violet-200'
 }
 
 function seenAtLabel(timestamp: string): string {
@@ -533,6 +568,57 @@ watch(
         <div v-else-if="projects.githubStatus === 'loading'" class="border-t border-line px-4 py-3 text-xs text-muted sm:px-5">
           로컬 상태와 별도로 GitHub 정보를 불러오는 중입니다...
         </div>
+      </section>
+
+      <section v-if="projects.discovery" class="mb-5 rounded-2xl border border-line bg-panel/90 p-4 shadow-panel sm:p-5" aria-labelledby="attention-queue-heading">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-amber-200">Actionable attention</p>
+            <h2 id="attention-queue-heading" class="mt-1 text-lg font-semibold text-ink">지금 확인할 프로젝트</h2>
+            <p class="mt-1 text-xs leading-5 text-muted">자동 감지 문제, 새 변화, 사용자가 기록한 막힌 점 순으로 정리합니다.</p>
+          </div>
+          <span class="shrink-0 rounded-full border border-line bg-black/10 px-2.5 py-1 font-mono text-xs" :class="attentionQueue.length ? 'text-amber-200' : 'text-muted'">
+            {{ attentionQueue.length }}개
+          </span>
+        </div>
+
+        <div v-if="attentionQueue.length" class="mt-4 grid auto-cols-[minmax(17rem,88%)] grid-flow-col gap-3 overflow-x-auto pb-2 [scroll-snap-type:x_mandatory] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:auto-cols-auto lg:grid-flow-row lg:grid-cols-3 lg:overflow-visible lg:pb-0">
+          <button
+            v-for="item in attentionQueue"
+            :key="item.projectId"
+            type="button"
+            class="min-w-0 rounded-xl border p-3.5 text-left transition [scroll-snap-align:start] focus:outline-none focus:ring-2 focus:ring-accent/40"
+            :class="attentionTone(item.tier)"
+            :aria-label="`${item.projectName} 프로젝트 상세 열기: ${item.primaryReason.label}`"
+            @click="openAttentionProject(item)"
+          >
+            <span class="flex items-start justify-between gap-3">
+              <span class="min-w-0">
+                <span class="block truncate text-sm font-semibold text-ink">{{ item.projectName }}</span>
+                <span class="mt-1 block truncate text-[11px] text-muted">
+                  {{ attentionCategoryLabel(item) }}<template v-if="item.stack.length"> · {{ item.stack.join(' · ') }}</template>
+                </span>
+              </span>
+              <span class="shrink-0 rounded-md border border-line/80 bg-black/15 px-2 py-1 text-[10px]" :class="item.runtimeStatus === 'running' ? 'text-accent' : item.runtimeStatus === 'unknown' ? 'text-amber-200' : 'text-slate-400'">
+                {{ runtimeStatusLabel(item.runtimeStatus) }}
+              </span>
+            </span>
+
+            <span class="mt-3 block text-[10px] font-medium" :class="attentionSourceTone(item.primaryReason.source)">{{ attentionSourceLabel(item.primaryReason.source) }}</span>
+            <span class="mt-1 block break-words text-sm leading-5 text-ink">{{ item.primaryReason.label }}</span>
+
+            <span v-if="item.additionalReasons.length" class="mt-2 block space-y-1 border-t border-line/60 pt-2">
+              <span v-for="reason in item.additionalReasons" :key="reason.key" class="flex min-w-0 items-start gap-2 text-[11px] leading-4 text-muted">
+                <span class="mt-1 h-1.5 w-1.5 shrink-0 rounded-full" :class="reason.source === 'automatic' ? 'bg-amber-300' : reason.source === 'seen' ? 'bg-sky-300' : 'bg-violet-300'" aria-hidden="true" />
+                <span class="min-w-0 break-words"><span :class="attentionSourceTone(reason.source)">{{ attentionSourceLabel(reason.source) }}</span> · {{ reason.label }}</span>
+              </span>
+            </span>
+            <span v-if="item.seenChangeCount" class="mt-2 block font-mono text-[10px] text-sky-200/80">새 변화 {{ item.seenChangeCount }}건</span>
+          </button>
+        </div>
+        <p v-else class="mt-4 rounded-xl border border-line/80 bg-black/10 px-3.5 py-3 text-xs text-muted">
+          지금 바로 확인할 신호가 없습니다.
+        </p>
       </section>
 
       <section v-if="projects.discovery" class="mb-5 rounded-2xl border border-line bg-panel/90 p-4 shadow-panel sm:p-5" aria-labelledby="work-overview-heading">
