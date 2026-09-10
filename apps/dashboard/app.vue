@@ -11,6 +11,7 @@ import { buildPersonalWorkOverview } from './utils/work-overview'
 import { buildAttentionQueue, type AttentionQueueItem, type AttentionReasonSource } from './utils/attention-queue'
 import { buildSeenStateInput, compareSeenState, createSeenStateSession, type SeenStateSession as DetailSeenStateSession } from './utils/seen-state'
 import { buildProjectActivity, buildProjectPulse, type ProjectActivityCategory, type ProjectPulseItem } from './utils/project-activity'
+import { selectRecentDevelopmentActivity, type ActivityLevel } from './utils/project-activity-signal'
 import {
   selectProjects,
   summarizeGitHub,
@@ -91,6 +92,11 @@ const attentionQueue = computed(() => buildAttentionQueue(
   githubByRepositoryId.value,
   workContextByRepositoryId.value,
   seenChangesByRepositoryId.value,
+))
+const recentDevelopmentActivity = computed(() => selectRecentDevelopmentActivity(
+  allProjects.value,
+  projects.lastUpdatedAt ?? new Date(),
+  5,
 ))
 const workOverview = computed(() => buildPersonalWorkOverview(allProjects.value, workContexts.contexts, healthByRepositoryId.value))
 const workContextFormValid = computed(() => editor.draft.value.actions.length <= WORK_CONTEXT_LIMITS.actions
@@ -296,6 +302,11 @@ function openAttentionProject(item: AttentionQueueItem): void {
   if (project) void openProjectDetail(project)
 }
 
+function openActivityProject(projectId: string): void {
+  const project = allProjects.value.find(project => project.id === projectId)
+  if (project) void openProjectDetail(project)
+}
+
 function attentionCategoryLabel(item: AttentionQueueItem): string {
   if (!item.category) return 'Project'
   return { frontend: 'Frontend', fullstack: 'Fullstack', backend: 'Backend', agent: 'Agent', tool: 'Tool', automation: 'Automation' }[item.category] ?? 'Project'
@@ -341,6 +352,17 @@ function activityCategoryTone(category: ProjectActivityCategory): string {
   if (category === 'github_ci') return 'border-violet-300/20 bg-violet-300/[0.07] text-violet-200'
   if (category === 'github_review') return 'border-amber-300/20 bg-amber-300/[0.07] text-amber-200'
   return 'border-sky-300/20 bg-sky-300/[0.07] text-sky-200'
+}
+
+function activityLevelLabel(level: ActivityLevel): string {
+  return { active: '최근 활동 높음', recent: '최근 활동 있음', quiet: '활동 신호 약함', unknown: '확인 불가' }[level]
+}
+
+function activityLevelTone(level: ActivityLevel): string {
+  if (level === 'active') return 'border-accent/25 bg-accent/[0.09] text-accent'
+  if (level === 'recent') return 'border-sky-300/20 bg-sky-300/[0.07] text-sky-200'
+  if (level === 'quiet') return 'border-line bg-white/[0.025] text-slate-300'
+  return 'border-slate-400/15 bg-white/[0.02] text-muted'
 }
 
 function fileStatusLabel(status: GitFileStatus): string {
@@ -763,6 +785,29 @@ watch(
         <p v-else class="mt-4 rounded-xl border border-line/80 bg-black/10 px-3.5 py-3 text-xs text-muted">
           지금 바로 확인할 신호가 없습니다.
         </p>
+      </section>
+
+      <section v-if="projects.discovery" class="mb-5 rounded-2xl border border-accent/20 bg-panel/90 p-4 shadow-panel sm:p-5" aria-labelledby="recent-development-activity-heading">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-accent">Automatic activity · priority 아님</p>
+            <h2 id="recent-development-activity-heading" class="mt-1 text-lg font-semibold text-ink">최근 개발 활동</h2>
+            <p class="mt-1 text-xs leading-5 text-muted">최근 개발 흔적이 강한 프로젝트를 자동 감지합니다. 현재 작업 중이라는 의미는 아닙니다.</p>
+          </div>
+          <span class="shrink-0 rounded-full border border-line bg-black/10 px-2.5 py-1 font-mono text-xs text-muted">최대 5개</span>
+        </div>
+
+        <div v-if="recentDevelopmentActivity.length" class="mt-4 grid auto-cols-[minmax(17rem,88%)] grid-flow-col gap-3 overflow-x-auto pb-2 [scroll-snap-type:x_mandatory] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:auto-cols-auto lg:grid-flow-row lg:grid-cols-5 lg:overflow-visible lg:pb-0">
+          <button v-for="signal in recentDevelopmentActivity" :key="signal.projectId" type="button"
+            class="min-w-0 rounded-xl border border-line/80 bg-black/10 p-3.5 text-left transition [scroll-snap-align:start] hover:border-accent/30 hover:bg-accent/[0.025] focus:outline-none focus:ring-2 focus:ring-accent/40"
+            :aria-label="`${signal.projectName} 프로젝트 상세 열기: ${activityLevelLabel(signal.level)}. ${signal.reasons.map(reason => reason.label).join(', ')}`"
+            @click="openActivityProject(signal.projectId)">
+            <span class="block min-w-0 break-words text-sm font-semibold leading-5 text-ink">{{ signal.projectName }}</span>
+            <span class="mt-2 inline-flex rounded-md border px-2 py-1 text-[10px] font-medium" :class="activityLevelTone(signal.level)">{{ activityLevelLabel(signal.level) }}</span>
+            <span class="mt-2 block break-words text-xs leading-5 text-muted">{{ signal.reasons.map(reason => reason.label).join(' · ') }}</span>
+          </button>
+        </div>
+        <p v-else class="mt-4 rounded-xl border border-line/80 bg-black/10 px-3.5 py-3 text-xs text-muted">판단할 수 있는 최근 개발 활동 신호가 없습니다.</p>
       </section>
 
       <section v-if="projects.discovery" class="mb-5 rounded-2xl border border-line bg-panel/90 p-4 shadow-panel sm:p-5" aria-labelledby="work-overview-heading">
