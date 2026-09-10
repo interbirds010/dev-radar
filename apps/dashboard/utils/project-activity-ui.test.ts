@@ -18,7 +18,8 @@ describe('project activity UI contract', () => {
 
   it('adds one bounded activity section without changing project cards or claiming current work', () => {
     expect(app).toContain('id="recent-development-activity-heading"')
-    expect(app).toContain('최근 개발 흔적이 강한 프로젝트를 자동 감지합니다. 현재 작업 중이라는 의미는 아닙니다.')
+    expect(app).toContain('최근 시각이 확인되는 활동과 현재 감지된 개발 흔적을 구분해 보여줍니다. 현재 작업 중이거나 업무 우선순위라는 의미는 아닙니다.')
+    expect(app).toContain("current: '현재 변경 있음'")
     expect(app).toContain('selectRecentDevelopmentActivity(\n  allProjects.value,')
     expect(app).toContain('\n  5,\n)')
     expect(app).toContain('lg:grid-cols-5')

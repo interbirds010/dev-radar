@@ -59,6 +59,18 @@ describe('recent development activity signal', () => {
     expect(deriveActivitySignal(project({ committedAt: null, running: true }), now)).toMatchObject({ level: 'quiet', score: 1 })
   })
 
+  it('classifies dirty state alone as current without claiming recency', () => {
+    expect(deriveActivitySignal(project({ committedAt: null, dirty: 2 }), now)).toMatchObject({ level: 'current', lastActivityAt: null })
+  })
+
+  it('does not let dirty plus runtime manufacture recent activity', () => {
+    expect(deriveActivitySignal(project({ committedAt: null, dirty: 2, running: true }), now)).toMatchObject({ level: 'current', score: 4, lastActivityAt: null })
+  })
+
+  it('classifies ahead alone as current without manufacturing a timestamp', () => {
+    expect(deriveActivitySignal(project({ committedAt: null, ahead: 2 }), now)).toMatchObject({ level: 'current', score: 2, lastActivityAt: null })
+  })
+
   it('treats localhost ports as an explanation rather than extra score', () => {
     const withoutPort = deriveActivitySignal(project({ committedAt: null, running: true }), now)
     const withPorts = deriveActivitySignal(project({ committedAt: null, running: true, ports: 2 }), now)
@@ -88,6 +100,18 @@ describe('recent development activity signal', () => {
     expect(JSON.stringify(signal)).not.toContain('분 전 파일')
   })
 
+  it('keeps all untimed evidence timestamp-free', () => {
+    const signal = deriveActivitySignal(project({ committedAt: null, dirty: 2, ahead: 2, running: true }), now)
+    expect(signal).toMatchObject({ level: 'current', lastActivityAt: null })
+  })
+
+  it('represents an old commit plus dirty state as current evidence with an honest old timestamp', () => {
+    const committedAt = '2026-08-20T12:00:00Z'
+    const signal = deriveActivitySignal(project({ committedAt, dirty: 2 }), now)
+    expect(signal).toMatchObject({ level: 'current', lastActivityAt: committedAt })
+    expect(signal.reasons.map(reason => reason.label)).toEqual(['마지막 commit 21일 전', '현재 변경 파일 2개'])
+  })
+
   it.each([
     ['2026-09-10T11:30:00Z', 3, 'recent'],
     ['2026-09-10T02:00:00Z', 2, 'recent'],
@@ -97,8 +121,8 @@ describe('recent development activity signal', () => {
     expect(deriveActivitySignal(project({ committedAt }), now)).toMatchObject({ score, level, lastActivityAt: committedAt })
   })
 
-  it('uses ahead as a strong local signal and runtime only as support', () => {
-    expect(deriveActivitySignal(project({ committedAt: null, ahead: 2, running: true }), now)).toMatchObject({ level: 'recent', score: 3 })
+  it('uses ahead as current local evidence and runtime only as support', () => {
+    expect(deriveActivitySignal(project({ committedAt: null, ahead: 2, running: true }), now)).toMatchObject({ level: 'current', score: 3, lastActivityAt: null })
   })
 
   it('returns unknown for unavailable Git coverage even if runtime is running', () => {
@@ -127,6 +151,12 @@ describe('recent development activity signal', () => {
     expect(deriveActivitySignal(project({ committedAt: 'invalid' }), now)).toMatchObject({ level: 'quiet', score: 0, lastActivityAt: null })
   })
 
+  it('rejects a future commit timestamp instead of treating it as a commit just now', () => {
+    const signal = deriveActivitySignal(project({ committedAt: '2026-09-10T12:00:01Z' }), now)
+    expect(signal).toMatchObject({ level: 'quiet', score: 0, lastActivityAt: null })
+    expect(JSON.stringify(signal)).not.toContain('방금 commit')
+  })
+
   it('sorts deterministically by level, score, timestamp, then project name and respects the limit', () => {
     const selected = selectRecentDevelopmentActivity([
       project({ id: 'quiet', committedAt: '2026-08-20T12:00:00Z' }),
@@ -135,6 +165,16 @@ describe('recent development activity signal', () => {
       project({ id: 'unknown', committedAt: null, gitAvailable: false, treeAvailable: false }),
     ], now, 2)
     expect(selected.map(signal => signal.projectId)).toEqual(['alpha', 'beta'])
+  })
+
+  it('orders trustworthy timed activity before current untimed evidence and quiet projects', () => {
+    const selected = selectRecentDevelopmentActivity([
+      project({ id: 'quiet', committedAt: '2026-08-20T12:00:00Z' }),
+      project({ id: 'current', committedAt: null, dirty: 1, running: true }),
+      project({ id: 'recent', committedAt: '2026-09-10T02:00:00Z' }),
+      project({ id: 'active', committedAt: '2026-09-10T11:30:00Z', dirty: 1 }),
+    ], now)
+    expect(selected.map(signal => signal.projectId)).toEqual(['active', 'recent', 'current', 'quiet'])
   })
 
   it('returns an empty section safely when all projects are unknown or the limit is zero', () => {

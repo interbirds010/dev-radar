@@ -355,12 +355,13 @@ function activityCategoryTone(category: ProjectActivityCategory): string {
 }
 
 function activityLevelLabel(level: ActivityLevel): string {
-  return { active: '최근 활동 높음', recent: '최근 활동 있음', quiet: '활동 신호 약함', unknown: '확인 불가' }[level]
+  return { active: '최근 활동 높음', recent: '최근 활동 있음', current: '현재 변경 있음', quiet: '활동 신호 약함', unknown: '확인 불가' }[level]
 }
 
 function activityLevelTone(level: ActivityLevel): string {
   if (level === 'active') return 'border-accent/25 bg-accent/[0.09] text-accent'
   if (level === 'recent') return 'border-sky-300/20 bg-sky-300/[0.07] text-sky-200'
+  if (level === 'current') return 'border-violet-300/20 bg-violet-300/[0.07] text-violet-200'
   if (level === 'quiet') return 'border-line bg-white/[0.025] text-slate-300'
   return 'border-slate-400/15 bg-white/[0.02] text-muted'
 }
@@ -792,7 +793,7 @@ watch(
           <div>
             <p class="font-mono text-[10px] uppercase tracking-[0.18em] text-accent">Automatic activity · priority 아님</p>
             <h2 id="recent-development-activity-heading" class="mt-1 text-lg font-semibold text-ink">최근 개발 활동</h2>
-            <p class="mt-1 text-xs leading-5 text-muted">최근 개발 흔적이 강한 프로젝트를 자동 감지합니다. 현재 작업 중이라는 의미는 아닙니다.</p>
+            <p class="mt-1 text-xs leading-5 text-muted">최근 시각이 확인되는 활동과 현재 감지된 개발 흔적을 구분해 보여줍니다. 현재 작업 중이거나 업무 우선순위라는 의미는 아닙니다.</p>
           </div>
           <span class="shrink-0 rounded-full border border-line bg-black/10 px-2.5 py-1 font-mono text-xs text-muted">최대 5개</span>
         </div>
@@ -807,7 +808,7 @@ watch(
             <span class="mt-2 block break-words text-xs leading-5 text-muted">{{ signal.reasons.map(reason => reason.label).join(' · ') }}</span>
           </button>
         </div>
-        <p v-else class="mt-4 rounded-xl border border-line/80 bg-black/10 px-3.5 py-3 text-xs text-muted">판단할 수 있는 최근 개발 활동 신호가 없습니다.</p>
+        <p v-else class="mt-4 rounded-xl border border-line/80 bg-black/10 px-3.5 py-3 text-xs text-muted">판단할 수 있는 개발 활동 신호가 없습니다.</p>
       </section>
 
       <section v-if="projects.discovery" class="mb-5 rounded-2xl border border-line bg-panel/90 p-4 shadow-panel sm:p-5" aria-labelledby="work-overview-heading">
